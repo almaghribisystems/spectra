@@ -22,6 +22,25 @@ android {
     kotlinOptions { jvmTarget = "17" }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }
+
+val generateManropeFont by tasks.registering {
+    val source = layout.projectDirectory.file("src/main/fontassets/manrope.ttf.base64")
+    val output = layout.buildDirectory.dir("generated/res/fontassets")
+    inputs.file(source)
+    outputs.dir(output)
+    doLast {
+        val fontDir = output.get().dir("font").asFile
+        fontDir.mkdirs()
+        val encoded = source.asFile.readText()
+        java.io.File(fontDir, "manrope.ttf").writeBytes(
+            java.util.Base64.getMimeDecoder().decode(encoded)
+        )
+    }
+}
+
+android.sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/res/fontassets"))
+tasks.named("preBuild").configure { dependsOn(generateManropeFont) }
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.03.00")
     implementation(composeBom)
