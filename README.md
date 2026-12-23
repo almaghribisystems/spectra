@@ -1,22 +1,34 @@
 # SPECTRA
 **Control beyond limits.**
 
-Premium local-network Android TV remote by AlMaghribi Systems.
+SPECTRA is a native Android TV remote project by AlMaghribi Systems.
 
-- Native Kotlin + Jetpack Compose Android application
+## Android application
 - Package: `com.almaghribisystems.spectra`
-- Current implementation: Roku SSDP discovery, manual IP connection, device verification, and Roku ECP remote commands
-- Other manufacturers and media casting/mirroring are not enabled in this build; see [compatibility matrix](docs/COMPATIBILITY.md)
+- Native Kotlin + Jetpack Compose.
+- Premium graphite/black and ivory themes.
+- Roku SSDP discovery on the local Wi-Fi network.
+- Manual Roku IP connection and device-info verification.
+- Roku ECP navigation, playback, number-pad, search, channel and input commands; TV-only controls are shown only when Roku reports TV capability.
+- Saves appearance and the last Roku IP locally on the device.
+- In-app privacy notice and terms.
+
+## Current limitations
+This is an early development build, not a finished universal remote. Samsung Tizen, LG webOS, Google TV/Android TV, Chromecast, Fire TV, media casting, screen mirroring, and TV-to-phone live preview are not implemented. No physical TV compatibility has yet been certified. See [compatibility](docs/COMPATIBILITY.md).
 
 ## Build
-Requires JDK 17 and Gradle 8.11.1. From the repository root:
+Requires JDK 17 and Gradle 8.11.1:
 
 ```sh
-gradle :app:assembleDebug
-gradle :app:testDebugUnitTest
+gradle --no-daemon :app:assembleDebug
+gradle --no-daemon :app:bundleDebug
+gradle --no-daemon :app:testDebugUnitTest
 ```
 
-GitHub Actions builds a debug APK and runs unit tests on pushes and pull requests.
+GitHub Actions is configured to produce a debug APK, a debug Android App Bundle, and unit-test results as downloadable workflow artifacts. These are development builds, not signed Play Store releases.
 
-## Important
-This is an active development build, not a claim of universal TV compatibility or completed physical-device QA. Local network discovery/control require the TV to permit external control. Screen mirroring and media casting are not implemented.
+## Project documents
+- [Privacy notice](docs/PRIVACY.md)
+- [Terms of use](docs/TERMS.md)
+- [Support and troubleshooting](docs/SUPPORT.md)
+- [Compatibility matrix](docs/COMPATIBILITY.md)
