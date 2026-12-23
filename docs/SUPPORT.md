@@ -1,20 +1,43 @@
 # SPECTRA support and troubleshooting
 
 ## Current support
-This development build supports Roku devices that expose Roku ECP and permit external control. Other platforms and media casting/mirroring are not implemented.
+This development build contains protocol adapters for:
+- Roku devices with Roku ECP / external control enabled.
+- Amazon Fire TV devices with ADB debugging enabled and SPECTRA's RSA key approved on the TV.
+- Samsung Tizen TVs that expose the local remote-control WebSocket service.
+- LG webOS TVs that expose the second-screen service and accept SPECTRA's registration prompt.
+- Google TV / Android TV devices that support Android TV Remote v2 secure pairing.
+- Google Cast receivers for compatible online media URLs.
 
-## Roku cannot be found
-1. Connect the Android phone and Roku TV to the same Wi-Fi network.
+Model, firmware, region and network differences affect compatibility. Discovery does not guarantee that a device can be paired or controlled. Screen mirroring and IR remote control are not implemented. No physical TV compatibility has yet been certified.
+
+## General connection checks
+1. Connect the Android phone and TV/receiver to the same local network.
 2. Disable guest-network/client-isolation settings for the devices.
-3. Check that the router permits multicast/SSDP traffic.
-4. Check the Roku settings for mobile-app / external-control permissions.
-5. If discovery fails, enter the Roku's local IP address in Devices and select Connect by IP.
+3. Check that the router permits the discovery traffic used by the device.
+4. Check that the TV is awake and its external-control service is enabled.
+5. If automatic discovery fails, select the correct brand in Devices and enter the TV's numeric local IP address.
 
-## TV is found but commands fail
-- Confirm the TV remains on and reachable on the same network.
-- Check external-control permissions on the Roku.
-- Restart the TV and app, then reconnect.
-- Some commands are model- or firmware-dependent.
+## Fire TV
+- Enable ADB Debugging in the Fire TV developer options.
+- Ensure network debugging is available on the local network.
+- Approve SPECTRA's RSA authorization prompt on the TV.
+- Some newer Fire TV firmware or models may not expose the legacy ADB-over-TCP service.
+
+## Samsung and LG
+- Accept the native authorization/registration prompt on the TV.
+- Ensure the TV's remote-control service is enabled and the model supports the local protocol.
+- If the TV rejects the connection, restart the TV and reconnect. Do not disable network security protections.
+
+## Google TV / Android TV
+- Keep the pairing screen visible on the television.
+- Enter the six-character pairing code displayed by the TV.
+- Some Android TV models do not expose the Remote v2 service or may require firmware updates.
+
+## Google Cast
+- Connect to the receiver using the Cast device control.
+- Enter a publicly reachable compatible HTTP or HTTPS media URL.
+- DRM-protected streaming services may require their official app and Cast integration. This feature does not mirror the phone display.
 
 ## Report a problem
-Send the TV model, Roku OS version, Android version, phone model, and a description of the issue to almogulbisystems@gmail.com. Do not send passwords or private network credentials.
+Send the TV model, firmware/OS version, Android version, phone model, and a description of the issue to almogulbisystems@gmail.com. Do not send passwords, pairing codes, private keys or network credentials.
