@@ -69,7 +69,7 @@ class RokuDiscovery(private val context: Context) {
                             else -> location?.let { runCatching { URL(it).port }.getOrDefault(-1) }?.takeIf { it > 0 } ?: 0
                         }
                         val label = friendly.ifBlank { model.ifBlank { "$brand device" } }
-                        val device = TvDevice(label, host, port, brand, model.takeIf { it.isNotBlank() }, false, false)
+                        val device = TvDevice(label, host, port, brand, model.takeIf { it.isNotBlank() }, false, brand in setOf("Samsung", "LG", "Google TV"))
                         found["$host:$brand"] = device
                     } catch (_: java.net.SocketTimeoutException) {
                     }
@@ -106,7 +106,7 @@ class RokuDiscovery(private val context: Context) {
                                     else -> "Unknown"
                                 }
                                 synchronized(found) {
-                                    found["$host:$brand"] = TvDevice(info.serviceName, host, info.port, brand)
+                                    found["$host:$brand"] = TvDevice(info.serviceName, host, info.port, brand, isTv = brand in setOf("Samsung", "LG", "Google TV"))
                                 }
                             }
                         })
