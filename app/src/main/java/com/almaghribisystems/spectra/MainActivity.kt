@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import com.almaghribisystems.spectra.data.RokuClient
 import com.almaghribisystems.spectra.data.RokuDiscovery
 import com.almaghribisystems.spectra.data.TvDevice
@@ -34,6 +37,7 @@ private enum class Page { Remote, Devices, Cast, Settings }
 
 @Composable
 private fun SpectraApp() {
+    val context = LocalContext.current
     var page by remember { mutableStateOf(Page.Remote) }
     var light by remember { mutableStateOf(false) }
     var devices by remember { mutableStateOf(emptyList<TvDevice>()) }
@@ -42,7 +46,7 @@ private fun SpectraApp() {
     var status by remember { mutableStateOf("Discover a Roku TV on your Wi-Fi network to begin.") }
     var manualIp by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    val discovery = remember { RokuDiscovery() }
+    val discovery = remember(context) { RokuDiscovery(context) }
     val client = remember { RokuClient() }
 
     SpectraTheme(light) {
@@ -123,7 +127,7 @@ private fun SpectraApp() {
 @Composable
 private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client: RokuClient,
                        scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(device?.name ?: "No TV connected", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         Text(if (device?.verified == true) "READY TO CONTROL" else "CONNECT A SUPPORTED TV", fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary)
@@ -167,6 +171,18 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                         RemoteButton("▶", "Play", client, device, scope, setStatus)
                         RemoteButton("⏭", "Fwd", client, device, scope, setStatus)
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text("CHANNEL", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        RemoteButton("CH −", "ChannelDown", client, device, scope, setStatus)
+                        RemoteButton("CH +", "ChannelUp", client, device, scope, setStatus)
+                    }
+                    Text("INPUT", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        RemoteButton("TV", "InputTuner", client, device, scope, setStatus)
+                        RemoteButton("HDMI 1", "InputHDMI1", client, device, scope, setStatus)
+                        RemoteButton("HDMI 2", "InputHDMI2", client, device, scope, setStatus)
+                    }
                 }
             }
         }
@@ -198,7 +214,7 @@ private fun send(client: RokuClient, device: TvDevice, key: String,
 private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: String, busy: Boolean,
                         onIp: (String) -> Unit, onScan: () -> Unit, onManual: () -> Unit,
                         onConnect: (TvDevice) -> Unit, status: String) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("Your devices", fontSize = 27.sp, fontWeight = FontWeight.Medium)
         Text("Find a TV on your local network.", color = MaterialTheme.colorScheme.secondary)
         Spacer(Modifier.height(18.dp))
@@ -241,7 +257,7 @@ private fun CastPage() {
 
 @Composable
 private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("Settings", fontSize = 27.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(16.dp))
         ListItem(headlineContent = { Text("Light appearance") }, supportingContent = { Text("Switch between ivory and graphite themes.") },
