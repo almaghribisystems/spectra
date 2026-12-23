@@ -360,7 +360,31 @@ private fun RemoteButton(label: String, key: String, client: RokuClient, fireCli
     FilledTonalButton(onClick = { send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus) },
         modifier = Modifier.padding(4.dp).size(if (key in setOf("Up", "Down")) 64.dp else 58.dp),
         shape = CircleShape, contentPadding = PaddingValues(0.dp)) {
-        Text(label, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+        val icon = when (key) {
+            "Up" -> Icons.Rounded.KeyboardArrowUp
+            "Down" -> Icons.Rounded.KeyboardArrowDown
+            "Left" -> Icons.Rounded.KeyboardArrowLeft
+            "Right" -> Icons.Rounded.KeyboardArrowRight
+            "Home" -> Icons.Rounded.Home
+            "Back" -> Icons.Rounded.ArrowBack
+            "Info" -> Icons.Rounded.Info
+            "VolumeUp" -> Icons.Rounded.VolumeUp
+            "VolumeDown" -> Icons.Rounded.VolumeDown
+            "VolumeMute" -> Icons.Rounded.VolumeOff
+            "Play" -> Icons.Rounded.PlayArrow
+            "Pause" -> Icons.Rounded.Pause
+            "Rev" -> Icons.Rounded.FastRewind
+            "Fwd" -> Icons.Rounded.FastForward
+            "PowerOff" -> Icons.Rounded.PowerSettingsNew
+            "Search" -> Icons.Rounded.Search
+            "InputTuner", "InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4" -> Icons.Rounded.Tv
+            else -> null
+        }
+        if (icon != null) {
+            Icon(icon, contentDescription = key, modifier = Modifier.size(25.dp))
+        } else {
+            Text(label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
