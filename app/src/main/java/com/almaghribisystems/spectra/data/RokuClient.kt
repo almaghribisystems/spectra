@@ -34,6 +34,7 @@ class RokuClient {
     }
 
     private fun requireLocalAddress(host: String) {
+        require(host.matches(Regex("^[0-9a-fA-F:.]+$"))) { "Use the TV numeric local IP address." }
         val address = InetAddress.getByName(host)
         require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) {
             "For security, SPECTRA only sends Roku commands to a private local-network address."
