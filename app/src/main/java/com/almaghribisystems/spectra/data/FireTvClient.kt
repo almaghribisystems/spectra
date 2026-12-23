@@ -60,7 +60,7 @@ class FireTvClient(context: Context) {
             "Home" to 3, "Back" to 4, "Up" to 19, "Down" to 20,
             "Left" to 21, "Right" to 22, "Select" to 23, "Enter" to 66,
             "Play" to 126, "Pause" to 127, "Rev" to 89, "Fwd" to 90,
-            "VolumeUp" to 24, "VolumeDown" to 25, "VolumeMute" to 164,
+            "VolumeUp" to 24, "VolumeDown" to 25, "VolumeMute" to 164, "PowerOff" to 26,
             "Info" to 165, "Search" to 84,
             "Lit_0" to 7, "Lit_1" to 8, "Lit_2" to 9, "Lit_3" to 10,
             "Lit_4" to 11, "Lit_5" to 12, "Lit_6" to 13, "Lit_7" to 14,
