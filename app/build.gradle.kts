@@ -71,8 +71,6 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.9")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.0")
     implementation("com.google.protobuf:protobuf-javalite:3.25.5")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.80")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // ADB transport for Fire TV devices where the user explicitly enables and authorizes network debugging.
     implementation("dev.mobile:dadb:2.0.0")
