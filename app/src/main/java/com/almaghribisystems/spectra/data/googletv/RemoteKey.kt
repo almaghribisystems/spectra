@@ -27,6 +27,8 @@ enum class RemoteKey(
     MEDIA_PLAY_PAUSE("Play/Pause", RemoteKeyCode.KEYCODE_MEDIA_PLAY_PAUSE, 85),
     MEDIA_NEXT("Next", RemoteKeyCode.KEYCODE_MEDIA_NEXT, 87),
     MEDIA_PREVIOUS("Previous", RemoteKeyCode.KEYCODE_MEDIA_PREVIOUS, 88),
+    MEDIA_REWIND("Rewind", RemoteKeyCode.KEYCODE_MEDIA_REWIND, 89),
+    MEDIA_FAST_FORWARD("Fast Forward", RemoteKeyCode.KEYCODE_MEDIA_FAST_FORWARD, 90),
     INFO("Info", RemoteKeyCode.KEYCODE_INFO, 165),
     CHANNEL_UP("Channel Up", RemoteKeyCode.KEYCODE_CHANNEL_UP, 166),
     CHANNEL_DOWN("Channel Down", RemoteKeyCode.KEYCODE_CHANNEL_DOWN, 167),
