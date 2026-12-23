@@ -274,6 +274,8 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
             Text("Your remote is ready.", fontSize = 23.sp, fontWeight = FontWeight.Medium)
             Text("Find a television on your Wi-Fi network to begin pairing.", color = MaterialTheme.colorScheme.secondary)
         } else {
+            val supportsVolume = device.isTv || device.brand in setOf("Fire TV", "Samsung", "LG", "Google TV")
+            val supportsChannels = device.isTv || device.brand in setOf("Samsung", "LG", "Google TV")
             Surface(shape = RoundedCornerShape(34.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     RemoteButton("↑", "Up", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
@@ -298,14 +300,14 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                         RemoteButton("⋯", "Info", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                     }
                     Spacer(Modifier.height(18.dp))
-                    if (device.isTv) {
+                    if (supportsVolume) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             RemoteButton("−", "VolumeDown", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                             RemoteButton("◖", "VolumeMute", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                             RemoteButton("+", "VolumeUp", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                         }
                     } else {
-                        Text("Volume, channel and input controls are available only on Roku TVs.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+                        Text("Volume controls are unavailable for this device.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -313,13 +315,15 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                         RemoteButton("▶", "Play", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                         RemoteButton("⏭", "Fwd", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                     }
-                    if (device.isTv) {
+                    if (supportsChannels) {
                         Spacer(Modifier.height(12.dp))
                         Text("CHANNEL", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             RemoteButton("CH −", "ChannelDown", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                             RemoteButton("CH +", "ChannelUp", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                         }
+                    }
+                    if (device.isTv) {
                         Text("INPUT", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             RemoteButton("TV", "InputTuner", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
