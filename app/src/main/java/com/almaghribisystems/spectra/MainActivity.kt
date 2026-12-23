@@ -1,0 +1,256 @@
+package com.almaghribisystems.spectra
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.almaghribisystems.spectra.data.RokuClient
+import com.almaghribisystems.spectra.data.RokuDiscovery
+import com.almaghribisystems.spectra.data.TvDevice
+import com.almaghribisystems.spectra.ui.SpectraTheme
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { SpectraApp() }
+    }
+}
+
+private enum class Page { Remote, Devices, Cast, Settings }
+
+@Composable
+private fun SpectraApp() {
+    var page by remember { mutableStateOf(Page.Remote) }
+    var light by remember { mutableStateOf(false) }
+    var devices by remember { mutableStateOf(emptyList<TvDevice>()) }
+    var selected by remember { mutableStateOf<TvDevice?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Discover a Roku TV on your Wi-Fi network to begin.") }
+    var manualIp by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val discovery = remember { RokuDiscovery() }
+    val client = remember { RokuClient() }
+
+    SpectraTheme(light) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    Page.entries.forEach { item ->
+                        NavigationBarItem(
+                            selected = page == item,
+                            onClick = { page = item },
+                            icon = { Icon(when(item) {
+                                Page.Remote -> Icons.Rounded.Gamepad
+                                Page.Devices -> Icons.Rounded.Tv
+                                Page.Cast -> Icons.Rounded.Cast
+                                Page.Settings -> Icons.Rounded.Settings
+                            }, contentDescription = item.name) },
+                            label = { Text(item.name) }
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("S P E C T R A", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 3.sp)
+                        Text("CONTROL BEYOND LIMITS.", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
+                    }
+                    Box(Modifier.size(38.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Wifi, contentDescription = "Local network", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                when (page) {
+                    Page.Remote -> RemotePage(selected, status, busy, client, scope) { status = it }
+                    Page.Devices -> DevicesPage(devices, selected, manualIp, busy,
+                        onIp = { manualIp = it },
+                        onScan = {
+                            busy = true; status = "Searching local network…"
+                            scope.launch {
+                                runCatching { discovery.scan() }
+                                    .onSuccess { devices = it; status = if (it.isEmpty()) "No Roku devices found. Check that your phone and TV share the same Wi-Fi." else "${it.size} Roku device(s) found." }
+                                    .onFailure { status = it.message ?: "Discovery failed." }
+                                busy = false
+                            }
+                        },
+                        onManual = {
+                            val host = manualIp.trim()
+                            if (host.isNotEmpty()) {
+                                busy = true
+                                scope.launch {
+                                    val result = client.verify(TvDevice("Roku at $host", host))
+                                    result.onSuccess { verified ->
+                                        devices = (devices.filterNot { it.host == host } + verified)
+                                        status = "Connected to ${verified.name}."
+                                    }.onFailure { status = it.message ?: "Could not verify this Roku." }
+                                    busy = false
+                                }
+                            }
+                        },
+                        onConnect = { device ->
+                            busy = true
+                            scope.launch {
+                                client.verify(device).onSuccess { verified ->
+                                    selected = verified; status = "Connected · ${verified.model ?: verified.name}"; page = Page.Remote
+                                }.onFailure { status = it.message ?: "Connection failed." }
+                                busy = false
+                            }
+                        }, status = status)
+                    Page.Cast -> CastPage()
+                    Page.Settings -> SettingsPage(light) { light = it }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client: RokuClient,
+                       scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(device?.name ?: "No TV connected", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(if (device?.verified == true) "READY TO CONTROL" else "CONNECT A SUPPORTED TV", fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(22.dp))
+        if (device == null) {
+            Text("Your remote is ready.", fontSize = 23.sp, fontWeight = FontWeight.Medium)
+            Text("Connect a Roku device from Devices to activate controls.", color = MaterialTheme.colorScheme.secondary)
+        } else {
+            Surface(shape = RoundedCornerShape(34.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    RemoteButton("↑", "Up", client, device, scope, setStatus)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RemoteButton("←", "Left", client, device, scope, setStatus)
+                        Spacer(Modifier.width(10.dp))
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(88.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                TextButton(onClick = { send(client, device, "Select", scope, setStatus) }) {
+                                    Text("OK", color = Color(0xFF17130B), fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        RemoteButton("→", "Right", client, device, scope, setStatus)
+                    }
+                    RemoteButton("↓", "Down", client, device, scope, setStatus)
+                    Spacer(Modifier.height(18.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        RemoteButton("⌂", "Home", client, device, scope, setStatus)
+                        RemoteButton("↶", "Back", client, device, scope, setStatus)
+                        RemoteButton("⋯", "Info", client, device, scope, setStatus)
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        RemoteButton("−", "VolumeDown", client, device, scope, setStatus)
+                        RemoteButton("◖", "VolumeMute", client, device, scope, setStatus)
+                        RemoteButton("+", "VolumeUp", client, device, scope, setStatus)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        RemoteButton("⏮", "Rev", client, device, scope, setStatus)
+                        RemoteButton("▶", "Play", client, device, scope, setStatus)
+                        RemoteButton("⏭", "Fwd", client, device, scope, setStatus)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun RemoteButton(label: String, key: String, client: RokuClient, device: TvDevice,
+                         scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
+    FilledTonalButton(onClick = { send(client, device, key, scope, setStatus) },
+        modifier = Modifier.padding(4.dp).size(if (key in setOf("Up", "Down")) 64.dp else 58.dp),
+        shape = CircleShape, contentPadding = PaddingValues(0.dp)) {
+        Text(label, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+private fun send(client: RokuClient, device: TvDevice, key: String,
+                 scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
+    scope.launch {
+        client.keypress(device, key).onSuccess { setStatus("Sent $key") }
+            .onFailure { setStatus(it.message ?: "Command failed.") }
+    }
+}
+
+@Composable
+private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: String, busy: Boolean,
+                        onIp: (String) -> Unit, onScan: () -> Unit, onManual: () -> Unit,
+                        onConnect: (TvDevice) -> Unit, status: String) {
+    Column(Modifier.fillMaxSize()) {
+        Text("Your devices", fontSize = 27.sp, fontWeight = FontWeight.Medium)
+        Text("Find a TV on your local network.", color = MaterialTheme.colorScheme.secondary)
+        Spacer(Modifier.height(18.dp))
+        Button(onClick = onScan, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.WifiFind, null)
+            Spacer(Modifier.width(8.dp)); Text("Scan for Roku TVs")
+        }
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("Roku TV IP address") },
+            placeholder = { Text("192.168.1.100") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedButton(onClick = onManual, enabled = !busy && manualIp.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+            Text("Connect by IP")
+        }
+        Spacer(Modifier.height(18.dp))
+        devices.forEach { device ->
+            ListItem(
+                headlineContent = { Text(device.model ?: device.name) },
+                supportingContent = { Text("${device.host} · ${if (device.verified) "Verified" else "Not verified"}") },
+                leadingContent = { Icon(Icons.Rounded.Tv, null, tint = MaterialTheme.colorScheme.primary) },
+                trailingContent = { TextButton(onClick = { onConnect(device) }) { Text(if (selected?.host == device.host) "Connected" else "Connect") } }
+            )
+            HorizontalDivider()
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
+        Text("Currently implemented: Roku ECP discovery and remote commands. Other TV platforms are not yet enabled.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun CastPage() {
+    Column(Modifier.fillMaxSize()) {
+        Text("Cast & mirror", fontSize = 27.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(12.dp))
+        Text("Media sharing is not enabled in this build.", color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(8.dp))
+        Text("SPECTRA will only offer casting or screen mirroring when a compatible receiver and transport are available. Android screen capture requires your explicit system permission; this screen does not pretend to stream video.", color = MaterialTheme.colorScheme.secondary)
+    }
+}
+
+@Composable
+private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Text("Settings", fontSize = 27.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(16.dp))
+        ListItem(headlineContent = { Text("Light appearance") }, supportingContent = { Text("Switch between ivory and graphite themes.") },
+            trailingContent = { Switch(checked = light, onCheckedChange = onLight) })
+        HorizontalDivider()
+        ListItem(headlineContent = { Text("Privacy") }, supportingContent = { Text("Device discovery and remote commands use your local network. No account is required.") })
+        HorizontalDivider()
+        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version 1.0.0 (development)") })
+        HorizontalDivider()
+        Text("Compatibility is capability-based. This development build currently implements Roku ECP only.", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp))
+    }
+}
