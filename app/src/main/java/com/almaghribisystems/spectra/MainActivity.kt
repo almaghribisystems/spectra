@@ -207,6 +207,29 @@ private fun SpectraApp() {
                     }
                 }
                 }
+                if (showGooglePin) {
+                    AlertDialog(
+                        onDismissRequest = { showGooglePin = false; googleTvClient.disconnect() },
+                        title = { Text("Pair with Google TV") },
+                        text = {
+                            Column {
+                                Text("Enter the six-character code displayed on your television.")
+                                Spacer(Modifier.height(12.dp))
+                                OutlinedTextField(value = googlePin, onValueChange = { value ->
+                                    googlePin = value.uppercase().filter { it in "0123456789ABCDEF" }.take(6)
+                                }, label = { Text("TV pairing code") }, singleLine = true)
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(enabled = googlePin.length == 6, onClick = {
+                                val pin = googlePin
+                                showGooglePin = false
+                                scope.launch { googleTvClient.finishPairing(pin) }
+                            }) { Text("Pair") }
+                        },
+                        dismissButton = { TextButton(onClick = { showGooglePin = false; googleTvClient.disconnect() }) { Text("Cancel") } }
+                    )
+                }
             }
         }
     }
