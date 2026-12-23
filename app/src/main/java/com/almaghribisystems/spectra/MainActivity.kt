@@ -22,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -308,37 +309,32 @@ private fun CastPage() {
 
 @Composable
 private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
-    var legalPage by remember { mutableStateOf<String?>(null) }
+    val uriHandler = LocalUriHandler.current
+    val base = "https://site.almaghribisystems.workers.dev/spectra"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("Settings", fontSize = 27.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(16.dp))
         ListItem(headlineContent = { Text("Light appearance") }, supportingContent = { Text("Switch between ivory and graphite themes.") },
             trailingContent = { Switch(checked = light, onCheckedChange = onLight) })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("Privacy") }, supportingContent = { Text("Device discovery and remote commands use your local network. No account is required.") })
+        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\\nAlMaghribi Systems · Version 1.0.0") })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version 1.0.0 (development)") })
+        Text("LEGAL & SUPPORT", modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+            fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        ListItem(headlineContent = { Text("Privacy policy") }, supportingContent = { Text("How SPECTRA handles information and local-network access.") },
+            trailingContent = { TextButton(onClick = { uriHandler.openUri("$base/privacy") }) { Text("Open") } })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("Privacy notice") }, supportingContent = { Text("How local network access and saved settings are handled.") }, trailingContent = { TextButton(onClick = { legalPage = "privacy" }) { Text("Read") } })
+        ListItem(headlineContent = { Text("Terms & conditions") }, supportingContent = { Text("Terms governing use of the SPECTRA application.") },
+            trailingContent = { TextButton(onClick = { uriHandler.openUri("$base/terms") }) { Text("Open") } })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("Terms of use") }, supportingContent = { Text("Compatibility, permissions and responsible use.") }, trailingContent = { TextButton(onClick = { legalPage = "terms" }) { Text("Read") } })
+        ListItem(headlineContent = { Text("Support") }, supportingContent = { Text("Help, troubleshooting and contact information.") },
+            trailingContent = { TextButton(onClick = { uriHandler.openUri("$base/support") }) { Text("Open") } })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("Support") }, supportingContent = { Text("Contact almogulbisystems@gmail.com") })
+        ListItem(headlineContent = { Text("Compatibility") }, supportingContent = { Text("Supported TV platforms, features and limitations.") },
+            trailingContent = { TextButton(onClick = { uriHandler.openUri("$base/compatibility") }) { Text("Open") } })
         HorizontalDivider()
-        Text("Compatibility is capability-based. This development build currently implements Roku ECP only. No other brand or casting feature is represented as supported.", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp))
-    }
-    legalPage?.let { page ->
-        AlertDialog(
-            onDismissRequest = { legalPage = null },
-            confirmButton = { TextButton(onClick = { legalPage = null }) { Text("Close") } },
-            title = { Text(if (page == "privacy") "Privacy notice" else "Terms of use") },
-            text = {
-                Text(if (page == "privacy") {
-                    "SPECTRA does not require an account. Device discovery and commands operate over your local Wi-Fi network after permission is granted. The app stores appearance preferences and, when used, the last connected Roku address on this device. It does not upload that information to an SPECTRA server. Clear local data by clearing app storage or uninstalling the app. Device availability and external-control settings are controlled by each manufacturer."
-                } else {
-                    "SPECTRA is provided for controlling compatible devices on networks you own or are authorised to use. Features depend on TV model, firmware, network configuration and manufacturer permissions. This build currently implements Roku ECP control. Other brands may be discovered but their control adapters, casting and screen mirroring are not yet implemented. No universal compatibility is promised. Use the app in accordance with your device manufacturer's terms and applicable law."
-                })
-            }
-        )
+        Text("Legal documents open on the official AlMaghribi Systems website.",
+            color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp,
+            modifier = Modifier.padding(top = 16.dp, bottom = 24.dp))
     }
 }
