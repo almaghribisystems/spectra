@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import com.almaghribisystems.spectra.data.FireTvClient
 import com.almaghribisystems.spectra.data.RokuClient
 import com.almaghribisystems.spectra.data.RokuDiscovery
 import com.almaghribisystems.spectra.data.TvDevice
@@ -57,6 +58,7 @@ private fun SpectraApp() {
     val scope = rememberCoroutineScope()
     val discovery = remember(context) { RokuDiscovery(context) }
     val client = remember { RokuClient() }
+    val fireClient = remember(context) { FireTvClient(context) }
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -97,7 +99,7 @@ private fun SpectraApp() {
                 }
                 Crossfade(targetState = page, label = "spectra-page-transition") { activePage ->
                 when (activePage) {
-                    Page.Remote -> RemotePage(selected, status, busy, client, scope) { status = it }
+                    Page.Remote -> RemotePage(selected, status, busy, client, fireClient, scope) { status = it }
                     Page.Devices -> DevicesPage(devices, selected, manualIp, busy,
                         onIp = { manualIp = it },
                         onScan = {
@@ -135,8 +137,14 @@ private fun SpectraApp() {
                         onConnect = { device ->
                             busy = true
                             scope.launch {
-                                if (device.brand != "Roku") {
-                                    status = "${device.brand} detected. A compatible pairing adapter is not available for this model yet."
+                                if (device.brand == "Fire TV") {
+                                    fireClient.connect(device.host).onSuccess {
+                                        selected = device.copy(verified = true)
+                                        status = "Fire TV authorized. Use its on-screen ADB approval prompt if requested."
+                                        page = Page.Remote
+                                    }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
+                                } else if (device.brand != "Roku") {
+                                    status = "${device.brand} detected. Its pairing adapter is not available yet."
                                 } else {
                                     client.verify(device).onSuccess { verified ->
                                         selected = verified
@@ -161,7 +169,7 @@ private fun SpectraApp() {
 }
 
 @Composable
-private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client: RokuClient,
+private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client: RokuClient, fireClient: FireTvClient,
                        scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(device?.name ?: "No TV connected", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
@@ -174,13 +182,13 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
         } else {
             Surface(shape = RoundedCornerShape(34.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    RemoteButton("↑", "Up", client, device, scope, setStatus)
+                    RemoteButton("↑", "Up", client, fireClient, device, scope, setStatus)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RemoteButton("←", "Left", client, device, scope, setStatus)
                         Spacer(Modifier.width(10.dp))
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(88.dp)) {
                             Box(contentAlignment = Alignment.Center) {
-                                TextButton(onClick = { send(client, device, "Select", scope, setStatus) }) {
+                                TextButton(onClick = { send(client, fireClient, device, "Select", scope, setStatus) }) {
                                     Text("OK", color = Color(0xFF17130B), fontWeight = FontWeight.Bold, fontSize = 19.sp)
                                 }
                             }
@@ -245,7 +253,7 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
 }
 
 @Composable
-private fun RemoteButton(label: String, key: String, client: RokuClient, device: TvDevice,
+private fun RemoteButton(label: String, key: String, client: RokuClient, fireClient: FireTvClient, device: TvDevice,
                          scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
     FilledTonalButton(onClick = { send(client, device, key, scope, setStatus) },
         modifier = Modifier.padding(4.dp).size(if (key in setOf("Up", "Down")) 64.dp else 58.dp),
@@ -254,11 +262,16 @@ private fun RemoteButton(label: String, key: String, client: RokuClient, device:
     }
 }
 
-private fun send(client: RokuClient, device: TvDevice, key: String,
+private fun send(client: RokuClient, fireClient: FireTvClient, device: TvDevice, key: String,
                  scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
     scope.launch {
-        client.keypress(device, key).onSuccess { setStatus("Sent $key") }
-            .onFailure { setStatus(it.message ?: "Command failed.") }
+        if (device.brand == "Fire TV") {
+            fireClient.keypress(key).onSuccess { setStatus("Sent $key") }
+                .onFailure { setStatus(it.message ?: "Fire TV command failed.") }
+        } else {
+            client.keypress(device, key).onSuccess { setStatus("Sent $key") }
+                .onFailure { setStatus(it.message ?: "Command failed.") }
+        }
     }
 }
 
