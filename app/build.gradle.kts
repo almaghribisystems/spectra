@@ -5,6 +5,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.protobuf")
 }
 android {
     namespace = "com.almaghribisystems.spectra"
@@ -17,7 +18,7 @@ android {
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -44,6 +45,17 @@ val generateManropeFont by tasks.registering {
 android.sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/res/fontassets"))
 tasks.named("preBuild").configure { dependsOn(generateManropeFont) }
 
+protobuf {
+    protoc { artifact = "com.google.protobuf:protoc:3.25.5" }
+    generateProtoTasks {
+        all().configureEach {
+            builtins {
+                named("java") { option("lite") }
+            }
+        }
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.03.00")
     implementation(composeBom)
@@ -58,6 +70,9 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.8.9")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.0")
+    implementation("com.google.protobuf:protobuf-javalite:3.25.5")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.80")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // ADB transport for Fire TV devices where the user explicitly enables and authorizes network debugging.
     implementation("dev.mobile:dadb:2.0.0")
