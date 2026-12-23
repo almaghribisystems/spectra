@@ -197,7 +197,7 @@ private fun SpectraApp() {
                                 "Google TV" -> "Starting Google TV's native pairing handshake…"
                                 "Fire TV" -> "Opening the Fire TV ADB authorization handshake…"
                                 "Roku" -> "Checking Roku's local control endpoint…"
-                                "Google Cast" -> "Opening the Cast receiver flow. This is media casting, not TV remote pairing."
+                                "Google Cast" -> "Opening Android screen-sharing controls. A Cast receiver is not a TV remote-pairing endpoint."
                                 else -> "Checking whether this device exposes a supported remote-control protocol…"
                             }
                             scope.launch {
@@ -210,7 +210,7 @@ private fun SpectraApp() {
                                 } else if (device.brand == "Google Cast") {
                                     selected = null
                                     page = Page.ScreenShare
-                                    status = "Google Cast receiver found. Use the Cast screen to send a compatible media URL; this receiver does not expose the Android TV remote-pairing protocol."
+                                    status = "Google Cast receiver detected. Use the Android system picker for compatible casting. This receiver does not expose the TV remote-pairing protocol."
                                 } else if (device.brand == "Google TV") {
                                     selected = device
                                     page = Page.Remote
