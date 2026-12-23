@@ -40,6 +40,9 @@ import com.almaghribisystems.spectra.data.RokuClient
 import com.almaghribisystems.spectra.data.RokuDiscovery
 import com.almaghribisystems.spectra.data.TvDevice
 import com.almaghribisystems.spectra.data.VendorTvClient
+import com.almaghribisystems.spectra.data.googletv.AndroidTvRemoteV2Client
+import com.almaghribisystems.spectra.data.googletv.ConnectionStatus
+import com.almaghribisystems.spectra.data.googletv.RemoteKey
 import com.almaghribisystems.spectra.ui.SpectraTheme
 import kotlinx.coroutines.launch
 
@@ -68,6 +71,10 @@ private fun SpectraApp() {
     val client = remember { RokuClient() }
     val fireClient = remember(context) { FireTvClient(context) }
     val vendorClient = remember(context) { VendorTvClient(context) }
+    val googleTvClient = remember(context, scope) { AndroidTvRemoteV2Client(context, scope) }
+    val googleTvStatus by googleTvClient.status.collectAsState()
+    var showGooglePin by remember { mutableStateOf(false) }
+    var googlePin by remember { mutableStateOf("") }
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -75,6 +82,23 @@ private fun SpectraApp() {
             "Nearby-device permission is required to discover TVs on your Wi-Fi."
     }
 
+    LaunchedEffect(googleTvStatus) {
+        when (val connection = googleTvStatus) {
+            is ConnectionStatus.NeedsPairing -> {
+                showGooglePin = true
+                status = "Enter the six-character code shown on your Google TV."
+            }
+            is ConnectionStatus.Connected -> {
+                showGooglePin = false
+                selected = selected?.copy(verified = true)
+                status = "Connected · " + connection.deviceName
+                page = Page.Remote
+            }
+            is ConnectionStatus.Connecting -> status = connection.message
+            is ConnectionStatus.Error -> { showGooglePin = false; status = connection.message }
+            else -> Unit
+        }
+    }
     SpectraTheme(light) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
