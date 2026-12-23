@@ -152,15 +152,17 @@ class VendorTvClient(private val context: Context) {
             .put("manifest", JSONObject()
                 .put("manifestVersion", 1)
                 .put("appVersion", "1.0.0")
-                .put("appId", "com.almaghribisystems.spectra")
-                .put("vendorId", "com.almaghribisystems")
-                .put("localizedAppNames", JSONObject().put("", "SPECTRA"))
-                .put("localizedVendorNames", JSONObject().put("", "AlMaghribi Systems"))
-                .put("permissions", org.json.JSONArray(listOf(
-                    "CONTROL_AUDIO", "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_POWER",
-                    "CONTROL_TV", "LAUNCH", "LAUNCH_WEBAPP", "READ_CURRENT_CHANNEL",
-                    "READ_RUNNING_APPS", "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST"
-                )))))
+                .put("signed", JSONObject()
+                    .put("created", "20261223")
+                    .put("appId", "com.almaghribisystems.spectra")
+                    .put("vendorId", "com.almaghribisystems")
+                    .put("localizedAppNames", JSONObject().put("", "SPECTRA"))
+                    .put("localizedVendorNames", JSONObject().put("", "AlMaghribi Systems"))
+                    .put("permissions", org.json.JSONArray(listOf(
+                        "CONTROL_AUDIO", "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_POWER",
+                        "CONTROL_TV", "LAUNCH", "LAUNCH_WEBAPP", "READ_CURRENT_CHANNEL",
+                        "READ_RUNNING_APPS", "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST"
+                    )))))
         .toString()
 
     private fun requireLocal(host: String) {
