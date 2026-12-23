@@ -26,10 +26,10 @@ class RokuDiscovery(private val context: Context) {
                 socket.reuseAddress = true
                 socket.soTimeout = 400
                 socket.bind(InetSocketAddress(0))
-                val query = ("M-SEARCH * HTTP/1.1\\r\\n" +
-                    "HOST: 239.255.255.250:1900\\r\\n" +
-                    "MAN: \\"ssdp:discover\\"\\r\\n" +
-                    "MX: 2\\r\\nST: ssdp:all\\r\\n\\r\\n").toByteArray()
+                val query = ("M-SEARCH * HTTP/1.1\r\n" +
+                    "HOST: 239.255.255.250:1900\r\n" +
+                    "MAN: \"ssdp:discover\"\r\n" +
+                    "MX: 2\r\nST: ssdp:all\r\n\r\n").toByteArray()
                 socket.send(DatagramPacket(query, query.size, InetAddress.getByName("239.255.255.250"), 1900))
                 val until = System.currentTimeMillis() + timeoutMs
                 while (System.currentTimeMillis() < until) {
