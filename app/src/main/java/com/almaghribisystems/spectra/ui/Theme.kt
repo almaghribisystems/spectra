@@ -14,12 +14,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 private val Night = darkColorScheme(
-    primary = Color(0xFFD8B978), onPrimary = Color(0xFF111318),
-    primaryContainer = Color(0xFF342B1B), onPrimaryContainer = Color(0xFFF0D9A7),
-    background = Color(0xFF080B11), onBackground = Color(0xFFF3F0E9),
-    surface = Color(0xFF111720), onSurface = Color(0xFFF3F0E9),
-    surfaceVariant = Color(0xFF1B2531), onSurfaceVariant = Color(0xFFB8C0CA),
-    secondary = Color(0xFF9AA8B8), outline = Color(0xFF35404D)
+    primary = Color(0xFFE0C184), onPrimary = Color(0xFF111111),
+    primaryContainer = Color(0xFF2B2418), onPrimaryContainer = Color(0xFFF3DDAE),
+    background = Color(0xFF090909), onBackground = Color(0xFFF4F1EA),
+    surface = Color(0xFF141414), onSurface = Color(0xFFF4F1EA),
+    surfaceVariant = Color(0xFF202020), onSurfaceVariant = Color(0xFFBEB9AE),
+    secondary = Color(0xFFA7A196), outline = Color(0xFF39352E)
 )
 private val Day = lightColorScheme(
     primary = Color(0xFF94713A), onPrimary = Color.White,
