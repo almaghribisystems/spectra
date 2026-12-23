@@ -205,12 +205,16 @@ private fun SpectraApp() {
             }
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("SPECTRA", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.8.sp)
-                        Text("CONTROL BEYOND LIMITS", fontSize = 9.sp, letterSpacing = 1.8.sp, color = MaterialTheme.colorScheme.secondary)
+                Box(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 22.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("SPECTRA", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.6.sp)
+                        Text("CONTROL BEYOND LIMITS", fontSize = 9.sp, letterSpacing = 2.0.sp, color = MaterialTheme.colorScheme.secondary)
                     }
-                    Box(Modifier.size(38.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.align(Alignment.CenterEnd).size(38.dp)
+                            .background(MaterialTheme.colorScheme.surface, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(Icons.Rounded.Wifi, contentDescription = "Local network", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
@@ -532,10 +536,10 @@ private fun send(client: RokuClient, fireClient: FireTvClient, vendorClient: Ven
 private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: String, manualBrand: String, busy: Boolean,
                         onIp: (String) -> Unit, onBrand: (String) -> Unit, onScan: () -> Unit, onManual: () -> Unit,
                         onConnect: (TvDevice) -> Unit, status: String) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Devices", style = MaterialTheme.typography.headlineLarge)
-            Text("Connect to a television on the same Wi-Fi network.", color = MaterialTheme.colorScheme.secondary)
+            Text("Your paired televisions and nearby devices", color = MaterialTheme.colorScheme.secondary)
         }
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -587,7 +591,7 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
             }
         }
         if (devices.isNotEmpty()) {
-            Text("FOUND ON YOUR NETWORK", style = MaterialTheme.typography.labelSmall,
+            Text("YOUR TELEVISIONS", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.secondary, letterSpacing = 1.5.sp)
             devices.forEach { device ->
                 Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
@@ -717,12 +721,12 @@ private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
     val uriHandler = LocalUriHandler.current
     val base = "https://site.almaghribisystems.workers.dev/spectra"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text("Settings", fontSize = 27.sp, fontWeight = FontWeight.Medium)
+        Text("Settings", fontSize = 27.sp, fontWeight = FontWeight.Medium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(16.dp))
         ListItem(headlineContent = { Text("Light appearance") }, supportingContent = { Text("Switch between ivory and graphite themes.") },
             trailingContent = { Switch(checked = light, onCheckedChange = onLight) })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version 1.0.0") })
+        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version 1.0.2") })
         HorizontalDivider()
         Text("LEGAL & SUPPORT", modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
             fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
