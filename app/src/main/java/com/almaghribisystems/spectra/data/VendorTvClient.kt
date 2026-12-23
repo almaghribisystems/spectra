@@ -35,8 +35,8 @@ class VendorTvClient(private val context: Context) {
         runCatching {
             requireLocal(device.host)
             when (device.brand) {
-                "Samsung" -> connectSamsung(device.host)
-                "LG" -> connectLg(device.host)
+                "Samsung" -> connectSamsung(device.host, device.port.takeIf { it > 0 } ?: 8001)
+                "LG" -> connectLg(device.host, device.port.takeIf { it > 0 } ?: 3000)
                 else -> error("This adapter does not support ${device.brand}.")
             }
         }
@@ -81,11 +81,11 @@ class VendorTvClient(private val context: Context) {
         lgRegistered = false
     }
 
-    private fun connectSamsung(host: String) {
+    private fun connectSamsung(host: String, port: Int) {
         samsungSocket?.close(1000, "Reconnect")
         val appName = Base64.encodeToString("SPECTRA".toByteArray(), Base64.NO_WRAP)
         val request = Request.Builder()
-            .url("ws://$host:8001/api/v2/channels/samsung.remote.control?name=$appName")
+            .url("ws://$host:$port/api/v2/channels/samsung.remote.control?name=$appName")
             .build()
         val opened = CountDownLatch(1)
         val authorized = CountDownLatch(1)
@@ -124,10 +124,10 @@ class VendorTvClient(private val context: Context) {
         failed.get()?.let { socket.close(1000, "Authorization failed"); error(it) }
     }
 
-    private fun connectLg(host: String) {
+    private fun connectLg(host: String, port: Int) {
         lgSocket?.close(1000, "Reconnect")
         lgRegistered = false
-        val request = Request.Builder().url("ws://$host:3000").build()
+        val request = Request.Builder().url("ws://$host:$port").build()
         val opened = CountDownLatch(1)
         val registered = CountDownLatch(1)
         val failed = AtomicReference<String?>(null)
