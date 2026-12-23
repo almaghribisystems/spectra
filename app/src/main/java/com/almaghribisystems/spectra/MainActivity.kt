@@ -622,59 +622,88 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
 @Composable
 private fun ScreenSharePage() {
     val context = LocalContext.current
-    var status by remember { mutableStateOf("Use Android's built-in wireless display picker to connect to a compatible TV.") }
+    var status by remember { mutableStateOf("No screen-sharing session is currently managed by SPECTRA.") }
+
+    fun openSystemSharingControls(message: String) {
+        try {
+            context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+            status = message
+        } catch (_: Exception) {
+            status = "Open Quick Settings and choose Smart View, Cast or Screen sharing. Android controls the active wireless-display session."
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Text("Screen Share", style = MaterialTheme.typography.headlineLarge)
+        Text("Screen sharing", style = MaterialTheme.typography.headlineLarge)
         Text(
-            "Mirror your phone using the wireless-display service provided by Android and your device manufacturer.",
+            "Connect your phone and television using a display protocol both devices support.",
             color = MaterialTheme.colorScheme.secondary
         )
+
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Rounded.ScreenShare, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-                Text("Wireless display", style = MaterialTheme.typography.titleLarge)
+            Column(
+                Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Rounded.CastConnected, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(38.dp))
+                Text("Phone → TV", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Open your phone's system casting controls. Choose a TV that supports the same wireless-display technology, then approve the connection on the TV.",
+                    "Mirror your phone display to a compatible TV. On your Galaxy, use Samsung Smart View from Quick Settings; other Android devices may use Cast or Wireless display.",
                     color = MaterialTheme.colorScheme.secondary,
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Button(
-                    onClick = {
-                        val intent = Intent(Settings.ACTION_CAST_SETTINGS)
-                        try {
-                            context.startActivity(intent)
-                            status = "Android casting settings opened. Select your television there."
-                        } catch (_: Exception) {
-                            status = "Your Android build does not expose the Cast settings shortcut. Open Settings and search for Cast, Smart View or Wireless display."
-                        }
-                    },
+                    onClick = { openSystemSharingControls("System display controls opened. Choose your TV and approve the request on its screen.") },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(16.dp)
                 ) {
-                    Icon(Icons.Rounded.Cast, contentDescription = null)
+                    Icon(Icons.Rounded.ScreenShare, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Open screen sharing")
+                    Text("Start screen sharing")
+                }
+                OutlinedButton(
+                    onClick = { openSystemSharingControls("System sharing controls opened. Select the connected TV and tap Disconnect. On Samsung, open Quick Settings → Smart View → Disconnect.") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.StopCircle, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Disconnect screen sharing")
                 }
             }
         }
+
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Important compatibility note", style = MaterialTheme.typography.titleMedium)
+            Column(
+                Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.Tv, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                Text("TV → phone", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Screen mirroring depends on the phone and TV supporting a common receiver protocol. Chromecast media casting is not the same as full-screen mirroring. SPECTRA cannot force a TV to accept a connection or add Miracast support to a TV that does not have it.",
+                    "Live viewing of the TV's screen on your phone requires a screen-streaming receiver or capture service running on the television. Ordinary Samsung, LG, Roku and Fire TV remote protocols do not provide the TV's live picture. SPECTRA will not pretend a remote connection is a video feed.",
                     color = MaterialTheme.colorScheme.secondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "This feature needs a compatible TV-side receiver. It is not available as a universal function for the currently supported TV adapters.",
+                    color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.bodySmall
                 )
             }
