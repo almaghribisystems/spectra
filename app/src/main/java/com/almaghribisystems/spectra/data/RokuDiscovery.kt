@@ -130,11 +130,20 @@ class RokuDiscovery(private val context: Context) {
     }
 
     private fun readDescription(location: String): String = runCatching {
-        val connection = URL(location).openConnection() as HttpURLConnection
+        val target = URL(location)
+        require(target.protocol == "http" || target.protocol == "https") { "Unsupported discovery URL scheme." }
+        require(target.host.matches(Regex("^[0-9a-fA-F:.]+$"))) { "Discovery URL must use a numeric local address." }
+        val address = InetAddress.getByName(target.host)
+        require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) {
+            "Discovery URL points outside the local network."
+        }
+        val connection = target.openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
         connection.connectTimeout = 1200
         connection.readTimeout = 1200
         connection.requestMethod = "GET"
         try {
+            check(connection.responseCode in 200..299) { "Device description request was rejected." }
             connection.inputStream.bufferedReader().use { it.readText().take(128_000) }
         } finally {
             connection.disconnect()
