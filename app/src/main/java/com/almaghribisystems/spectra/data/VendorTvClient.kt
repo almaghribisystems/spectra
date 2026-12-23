@@ -144,26 +144,23 @@ class VendorTvClient(private val context: Context) {
         // Registration remains pending until the user approves the TV's on-screen prompt.
     }
 
-    private fun registrationRequest(): String = JSONObject()
-        .put("type", "register")
-        .put("id", "spectra-register")
-        .put("payload", JSONObject()
-            .put("pairingType", "PROMPT")
-            .put("manifest", JSONObject()
-                .put("manifestVersion", 1)
-                .put("appVersion", "1.0.0")
-                .put("signed", JSONObject()
-                    .put("created", "20261223")
-                    .put("appId", "com.almaghribisystems.spectra")
-                    .put("vendorId", "com.almaghribisystems")
-                    .put("localizedAppNames", JSONObject().put("", "SPECTRA"))
-                    .put("localizedVendorNames", JSONObject().put("", "AlMaghribi Systems"))
-                    .put("permissions", org.json.JSONArray(listOf(
-                        "CONTROL_AUDIO", "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_POWER",
-                        "CONTROL_TV", "LAUNCH", "LAUNCH_WEBAPP", "READ_CURRENT_CHANNEL",
-                        "READ_RUNNING_APPS", "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST"
-                    )))))
-        .toString()
+    private fun registrationRequest(): String {
+        val permissions = org.json.JSONArray().apply {
+            listOf("CONTROL_AUDIO", "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_POWER",
+                "CONTROL_TV", "LAUNCH", "LAUNCH_WEBAPP", "READ_CURRENT_CHANNEL",
+                "READ_RUNNING_APPS", "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST").forEach { put(it) }
+        }
+        val signed = JSONObject()
+            .put("created", "20261223")
+            .put("appId", "com.almaghribisystems.spectra")
+            .put("vendorId", "com.almaghribisystems")
+            .put("localizedAppNames", JSONObject().put("", "SPECTRA"))
+            .put("localizedVendorNames", JSONObject().put("", "AlMaghribi Systems"))
+            .put("permissions", permissions)
+        val manifest = JSONObject().put("manifestVersion", 1).put("appVersion", "1.0.0").put("signed", signed)
+        val payload = JSONObject().put("pairingType", "PROMPT").put("manifest", manifest)
+        return JSONObject().put("type", "register").put("id", "spectra-register").put("payload", payload).toString()
+    }
 
     private fun requireLocal(host: String) {
         require(host.matches(Regex("^[0-9a-fA-F:.]+$"))) { "Use the TV numeric local IP address." }
