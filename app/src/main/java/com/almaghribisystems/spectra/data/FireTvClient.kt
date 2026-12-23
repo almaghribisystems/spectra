@@ -1,0 +1,67 @@
+package com.almaghribisystems.spectra.data
+
+import android.content.Context
+import dadb.AdbKeyPair
+import dadb.Dadb
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Fire TV transport over Android Debug Bridge.
+ *
+ * This is intentionally opt-in: Fire TV must have ADB Debugging enabled and
+ * the user must approve SPECTRA's RSA key on the television itself.
+ */
+class FireTvClient(context: Context) {
+    private val appContext = context.applicationContext
+    private val keyPair: AdbKeyPair by lazy {
+        val privateKey = File(appContext.filesDir, "spectra-adbkey")
+        val publicKey = File(appContext.filesDir, "spectra-adbkey.pub")
+        if (!privateKey.exists()) AdbKeyPair.generate(privateKey, publicKey)
+        AdbKeyPair.read(privateKey, publicKey)
+    }
+    @Volatile private var connection: Dadb? = null
+
+    suspend fun connect(host: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            requireLocalHost(host)
+            disconnect()
+            connection = Dadb.create(host, 5555, keyPair,
+                connectTimeout = 10_000, socketTimeout = 60_000)
+        }
+    }
+
+    suspend fun keypress(key: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val code = keyCodes[key] ?: error("Unsupported Fire TV command.")
+            val adb = connection ?: error("Connect and approve SPECTRA on the Fire TV first.")
+            adb.shell("input keyevent $code")
+        }
+    }
+
+    suspend fun disconnect() = withContext(Dispatchers.IO) {
+        runCatching { connection?.close() }
+        connection = null
+    }
+
+    private fun requireLocalHost(host: String) {
+        val address = java.net.InetAddress.getByName(host)
+        require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) {
+            "For security, SPECTRA only connects to private local-network devices."
+        }
+    }
+
+    private companion object {
+        val keyCodes = mapOf(
+            "Home" to 3, "Back" to 4, "Up" to 19, "Down" to 20,
+            "Left" to 21, "Right" to 22, "Select" to 23, "Enter" to 66,
+            "Play" to 126, "Pause" to 127, "Rev" to 89, "Fwd" to 90,
+            "VolumeUp" to 24, "VolumeDown" to 25, "VolumeMute" to 164,
+            "Info" to 165, "Search" to 84,
+            "Lit_0" to 7, "Lit_1" to 8, "Lit_2" to 9, "Lit_3" to 10,
+            "Lit_4" to 11, "Lit_5" to 12, "Lit_6" to 13, "Lit_7" to 14,
+            "Lit_8" to 15, "Lit_9" to 16
+        )
+    }
+}
