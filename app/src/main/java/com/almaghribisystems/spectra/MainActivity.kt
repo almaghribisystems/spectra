@@ -184,7 +184,7 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     RemoteButton("↑", "Up", client, fireClient, device, scope, setStatus)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RemoteButton("←", "Left", client, device, scope, setStatus)
+                        RemoteButton("←", "Left", client, fireClient, device, scope, setStatus)
                         Spacer(Modifier.width(10.dp))
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(88.dp)) {
                             Box(contentAlignment = Alignment.Center) {
@@ -194,43 +194,43 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                             }
                         }
                         Spacer(Modifier.width(10.dp))
-                        RemoteButton("→", "Right", client, device, scope, setStatus)
+                        RemoteButton("→", "Right", client, fireClient, device, scope, setStatus)
                     }
-                    RemoteButton("↓", "Down", client, device, scope, setStatus)
+                    RemoteButton("↓", "Down", client, fireClient, device, scope, setStatus)
                     Spacer(Modifier.height(18.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteButton("⌂", "Home", client, device, scope, setStatus)
-                        RemoteButton("↶", "Back", client, device, scope, setStatus)
-                        RemoteButton("⋯", "Info", client, device, scope, setStatus)
+                        RemoteButton("⌂", "Home", client, fireClient, device, scope, setStatus)
+                        RemoteButton("↶", "Back", client, fireClient, device, scope, setStatus)
+                        RemoteButton("⋯", "Info", client, fireClient, device, scope, setStatus)
                     }
                     Spacer(Modifier.height(18.dp))
                     if (device.isTv) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("−", "VolumeDown", client, device, scope, setStatus)
-                            RemoteButton("◖", "VolumeMute", client, device, scope, setStatus)
-                            RemoteButton("+", "VolumeUp", client, device, scope, setStatus)
+                            RemoteButton("−", "VolumeDown", client, fireClient, device, scope, setStatus)
+                            RemoteButton("◖", "VolumeMute", client, fireClient, device, scope, setStatus)
+                            RemoteButton("+", "VolumeUp", client, fireClient, device, scope, setStatus)
                         }
                     } else {
                         Text("Volume, channel and input controls are available only on Roku TVs.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteButton("⏮", "Rev", client, device, scope, setStatus)
-                        RemoteButton("▶", "Play", client, device, scope, setStatus)
-                        RemoteButton("⏭", "Fwd", client, device, scope, setStatus)
+                        RemoteButton("⏮", "Rev", client, fireClient, device, scope, setStatus)
+                        RemoteButton("▶", "Play", client, fireClient, device, scope, setStatus)
+                        RemoteButton("⏭", "Fwd", client, fireClient, device, scope, setStatus)
                     }
                     if (device.isTv) {
                         Spacer(Modifier.height(12.dp))
                         Text("CHANNEL", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("CH −", "ChannelDown", client, device, scope, setStatus)
-                            RemoteButton("CH +", "ChannelUp", client, device, scope, setStatus)
+                            RemoteButton("CH −", "ChannelDown", client, fireClient, device, scope, setStatus)
+                            RemoteButton("CH +", "ChannelUp", client, fireClient, device, scope, setStatus)
                         }
                         Text("INPUT", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("TV", "InputTuner", client, device, scope, setStatus)
-                            RemoteButton("HDMI 1", "InputHDMI1", client, device, scope, setStatus)
-                            RemoteButton("HDMI 2", "InputHDMI2", client, device, scope, setStatus)
+                            RemoteButton("TV", "InputTuner", client, fireClient, device, scope, setStatus)
+                            RemoteButton("HDMI 1", "InputHDMI1", client, fireClient, device, scope, setStatus)
+                            RemoteButton("HDMI 2", "InputHDMI2", client, fireClient, device, scope, setStatus)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -238,11 +238,11 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                     listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0)).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             row.forEach { digit ->
-                                RemoteButton(digit.toString(), "Lit_$digit", client, device, scope, setStatus)
+                                RemoteButton(digit.toString(), "Lit_$digit", client, fireClient, device, scope, setStatus)
                             }
                         }
                     }
-                    RemoteButton("⌕", "Search", client, device, scope, setStatus)
+                    RemoteButton("⌕", "Search", client, fireClient, device, scope, setStatus)
                 }
             }
         }
@@ -255,7 +255,7 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
 @Composable
 private fun RemoteButton(label: String, key: String, client: RokuClient, fireClient: FireTvClient, device: TvDevice,
                          scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
-    FilledTonalButton(onClick = { send(client, device, key, scope, setStatus) },
+    FilledTonalButton(onClick = { send(client, fireClient, device, key, scope, setStatus) },
         modifier = Modifier.padding(4.dp).size(if (key in setOf("Up", "Down")) 64.dp else 58.dp),
         shape = CircleShape, contentPadding = PaddingValues(0.dp)) {
         Text(label, fontSize = 21.sp, fontWeight = FontWeight.Medium)
