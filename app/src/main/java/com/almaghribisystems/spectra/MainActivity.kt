@@ -375,7 +375,7 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
         Spacer(Modifier.height(8.dp))
         Text(if (device?.verified == true) "PAIRED DEVICE" else "CONNECT A SUPPORTED TV", fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary)
         if (device?.verified == true) {
-            Text("Saved securely on this phone · reconnects over Wi-Fi", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+            Text("Pairing saved on this phone · reconnects over Wi-Fi", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
         }
         Spacer(Modifier.height(22.dp))
         if (device == null) {
