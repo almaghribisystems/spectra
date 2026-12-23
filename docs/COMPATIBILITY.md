@@ -1,18 +1,29 @@
 # Compatibility matrix
 
-This matrix is intentionally conservative. Discovery does not imply command compatibility.
+SPECTRA uses documented or community-established local-network protocols where manufacturers expose them. Discovery is not proof of remote-control compatibility, and availability varies by model, region, firmware, router and TV settings.
 
-| Platform | Discovery | Control | Status |
+| Platform | Discovery | Control path | Current status |
 |---|---|---|---|
-| Roku OS devices with ECP enabled | SSDP M-SEARCH | Roku ECP keypress | Implemented in source; requires device testing |
-| Samsung Tizen | Not implemented | Not implemented | Not supported in this build |
-| LG webOS | Not implemented | Not implemented | Not supported in this build |
-| Google TV / Android TV | Not implemented | Not implemented | Not supported in this build |
-| Chromecast / Google Cast | Not implemented | Not implemented | Not supported in this build |
-| Amazon Fire TV | Not implemented | Not implemented | Not supported in this build |
-| Screen mirroring | Not implemented | Not implemented | Not supported in this build |
+| Roku OS devices with ECP enabled | SSDP M-SEARCH | Roku ECP HTTP keypress | Adapter implemented; physical-device QA pending |
+| Amazon Fire TV | SSDP/mDNS where advertised; manual IP | ADB over TCP port 5555 | Adapter implemented; requires ADB debugging and on-TV RSA authorization; physical-device QA pending |
+| Samsung Tizen TVs | SSDP/mDNS where advertised; manual IP | Samsung local remote-control WebSocket | Adapter implemented; TV authorization and model/firmware support vary; physical-device QA pending |
+| LG webOS TVs | mDNS where advertised; manual IP | webOS second-screen WebSocket | Adapter implemented; on-TV registration approval required; physical-device QA pending |
+| Google TV / Android TV | SSDP/mDNS where advertised; manual IP | Android TV Remote v2 secure pairing and remote protocol | Adapter implemented; pairing and firmware support vary; physical-device QA pending |
+| Chromecast / Google Cast receivers | Google Cast discovery via Media Router | Google Cast media client | Compatible media URL casting implemented; this is not screen mirroring |
+| AirPlay receivers | mDNS advertisement may be visible | No AirPlay control adapter | Discovery only; not supported for remote control |
+| Screen mirroring | — | — | Not implemented |
+| Infrared (IR) devices | — | Requires phone IR hardware or external accessory | Not implemented |
+| Other proprietary TV/streaming protocols | Varies | Manufacturer-specific | Not implemented unless listed above |
 
-## Roku notes
-The TV and phone must be on the same local network. The Roku must permit external control. Guest networks, client isolation, VPNs, router multicast filtering, and device privacy settings can prevent discovery or control. Manual IP connection is provided as a fallback.
+## Network requirements
+The phone and TV/receiver generally need to be reachable on the same local network. Guest networks, client isolation, VPNs, multicast filtering, firewall rules, TV standby settings and disabled remote-control services can prevent discovery or control.
 
-No manufacturer is marked as tested until physical-device QA is completed.
+## Security and pairing
+- Device connections are restricted to numeric private/local-network IP addresses.
+- Fire TV ADB access requires the user to enable debugging and approve SPECTRA's key on the television.
+- Google TV uses its secure pairing flow.
+- Samsung and LG may display native authorization prompts; approval is controlled by the TV owner.
+- Do not enable network debugging or remote-control services on untrusted networks.
+
+## QA status
+The Android debug APK, debug App Bundle and current unit-test suite have passed the configured GitHub Actions build. This confirms compilation and the automated tests only. It does not certify compatibility with physical televisions. Each manufacturer/model/firmware combination still needs hands-on testing.
