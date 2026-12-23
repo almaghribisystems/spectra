@@ -2,6 +2,10 @@ package com.almaghribisystems.spectra.data
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
@@ -70,10 +74,59 @@ class RokuDiscovery(private val context: Context) {
                     }
                 }
             }
+            discoverMdns(found)
         } finally {
             if (multicast.isHeld) multicast.release()
         }
         found.values.toList()
+    }
+
+
+    private fun discoverMdns(found: MutableMap<String, TvDevice>) {
+        val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
+        val types = listOf("_webos-second-screen._tcp.", "_samsungmsf._tcp.", "_googlecast._tcp.", "_androidtvremote2._tcp.", "_airplay._tcp.")
+        val latch = CountDownLatch(types.size)
+        val listeners = mutableListOf<NsdManager.DiscoveryListener>()
+        types.forEach { type ->
+            val listener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(serviceType: String) = Unit
+                override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    runCatching {
+                        nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+                            override fun onServiceResolved(info: NsdServiceInfo) {
+                                val host = info.host?.hostAddress ?: return
+                                val brand = when {
+                                    info.serviceType.contains("webos") -> "LG"
+                                    info.serviceType.contains("samsung") -> "Samsung"
+                                    info.serviceType.contains("googlecast") || info.serviceType.contains("androidtv") -> "Google TV"
+                                    info.serviceType.contains("airplay") -> "AirPlay receiver"
+                                    else -> "Unknown"
+                                }
+                                synchronized(found) {
+                                    found["$host:$brand"] = TvDevice(info.serviceName, host, info.port, brand)
+                                }
+                            }
+                        })
+                    }
+                }
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
+                override fun onDiscoveryStopped(serviceType: String) { latch.countDown() }
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    runCatching { nsd.stopServiceDiscovery(this) }
+                    latch.countDown()
+                }
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    runCatching { nsd.stopServiceDiscovery(this) }
+                    latch.countDown()
+                }
+            }
+            listeners += listener
+            runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }
+                .onFailure { latch.countDown() }
+        }
+        latch.await(2500, TimeUnit.MILLISECONDS)
+        listeners.forEach { listener -> runCatching { nsd.stopServiceDiscovery(listener) } }
     }
 
     private fun readDescription(location: String): String = runCatching {
