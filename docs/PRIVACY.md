@@ -26,6 +26,6 @@ Local preferences, ADB identity files and Google TV pairing material remain in t
 TV manufacturers control their devices, firmware, network protocols and external-control settings. When using a TV, SPECTRA communicates directly with that TV. When casting, the media URL is sent to the selected Google Cast receiver. The receiver, media host and their own services' privacy policies and settings apply.
 
 ## Contact
-AlMaghribi Systems: almogulbisystems@gmail.com
+AlMaghribi Systems support: [almaghribisystems@gmail.com](mailto:almaghribisystems@gmail.com)
 
 This notice describes the current development build. It must be reviewed if new SDKs, services, permissions or data flows are added.
