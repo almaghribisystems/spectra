@@ -275,7 +275,7 @@ private fun SpectraApp() {
                                         }
                                         "Samsung", "LG" -> vendorClient.connect(TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, isTv = true))
                                             .onSuccess {
-                                                val device = TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, verified = true)
+                                                val device = TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, verified = true, isTv = true)
                                                 devices = (devices.filterNot { it.host == host } + device)
                                                 selected = device
                                                 status = "Pairing request sent to $brand. Approve SPECTRA on the television to continue…"
@@ -373,7 +373,10 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(device?.name ?: "No TV connected", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
-        Text(if (device?.verified == true) "READY TO CONTROL" else "CONNECT A SUPPORTED TV", fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary)
+        Text(if (device?.verified == true) "PAIRED DEVICE" else "CONNECT A SUPPORTED TV", fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary)
+        if (device?.verified == true) {
+            Text("Saved securely on this phone · reconnects over Wi-Fi", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+        }
         Spacer(Modifier.height(22.dp))
         if (device == null) {
             Text("Your remote is ready.", fontSize = 23.sp, fontWeight = FontWeight.Medium)
