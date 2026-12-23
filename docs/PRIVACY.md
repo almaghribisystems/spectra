@@ -2,24 +2,28 @@
 
 **Development-build notice — 23 December 2026**
 
-SPECTRA is designed as a local-network remote. No account is required.
+SPECTRA is designed as a local-network remote and media-casting application. No SPECTRA account is required.
 
 ## Data handled by this build
 - The app stores the light/dark appearance preference and last manually selected Roku IP address in Android app preferences on the device.
-- Roku discovery sends an SSDP multicast query on the current Wi-Fi network.
-- Roku verification and remote commands are sent directly to the TV over the local network.
+- Fire TV ADB authentication key material is stored in the app's private files directory so the user does not need to approve a new key on every connection.
+- Google TV secure-pairing identity and per-device pairing material are stored locally by the remote protocol implementation.
+- Roku discovery sends an SSDP multicast query on the current Wi-Fi network. mDNS discovery is used for compatible advertised TV services.
+- TV discovery, pairing, verification and remote commands are sent directly between the phone and devices on the local network.
+- Google Cast receives the media URL entered by the user. The Cast receiver then retrieves that media from its source.
 - This build does not include an SPECTRA cloud account, analytics SDK, advertising SDK, or remote telemetry service.
 
 ## Permissions
-- Internet/network permission is used for local-network communication with TVs.
-- Wi-Fi state and multicast permissions support SSDP discovery.
-- The app does not request microphone, camera, contacts, photos, or location access in this build.
+- Internet/network permission is used for local-network communication with TVs and Cast receivers.
+- Wi-Fi state and multicast permissions support local device discovery.
+- Nearby Wi-Fi devices permission supports discovery on Android versions that require it.
+- The app does not request camera, contacts, photos, or location access in this build.
 
 ## Retention and deletion
-The saved appearance and last Roku IP remain in the app's private storage until app data is cleared or the app is uninstalled.
+Local preferences, ADB identity files and Google TV pairing material remain in the app's private storage until app data is cleared or the app is uninstalled. Clearing app data will require supported devices to be paired again.
 
-## Third-party devices
-TV manufacturers control their devices, firmware, network protocols and external-control settings. When using a TV, the app communicates directly with that TV. Its own privacy policy and settings apply.
+## Third-party devices and services
+TV manufacturers control their devices, firmware, network protocols and external-control settings. When using a TV, SPECTRA communicates directly with that TV. When casting, the media URL is sent to the selected Google Cast receiver. The receiver, media host and their own services' privacy policies and settings apply.
 
 ## Contact
 AlMaghribi Systems: almogulbisystems@gmail.com
