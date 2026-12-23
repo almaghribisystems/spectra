@@ -1,6 +1,9 @@
 # SPECTRA support and troubleshooting
 
-## Current support
+## Support contact
+For SPECTRA help, contact **AlMaghribi Systems** at [almaghribisystems@gmail.com](mailto:almaghribisystems@gmail.com). This is the official support address for this app.
+
+## Current protocol integrations
 This development build contains protocol adapters for:
 - Roku devices with Roku ECP / external control enabled.
 - Amazon Fire TV devices with ADB debugging enabled and SPECTRA's RSA key approved on the TV.
@@ -40,4 +43,4 @@ Model, firmware, region and network differences affect compatibility. Discovery 
 - DRM-protected streaming services may require their official app and Cast integration. This feature does not mirror the phone display.
 
 ## Report a problem
-Send the TV model, firmware/OS version, Android version, phone model, and a description of the issue to almogulbisystems@gmail.com. Do not send passwords, pairing codes, private keys or network credentials.
+Send the TV model, firmware/OS version, Android version, phone model, and a description of the issue to **almaghribisystems@gmail.com**. Do not send passwords, pairing codes, private keys or network credentials.
