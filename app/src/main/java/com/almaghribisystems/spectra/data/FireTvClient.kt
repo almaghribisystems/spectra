@@ -48,6 +48,7 @@ class FireTvClient(context: Context) {
     }
 
     private fun requireLocalHost(host: String) {
+        require(host.matches(Regex("^[0-9a-fA-F:.]+$"))) { "Use the TV numeric local IP address." }
         val address = java.net.InetAddress.getByName(host)
         require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) {
             "For security, SPECTRA only connects to private local-network devices."
