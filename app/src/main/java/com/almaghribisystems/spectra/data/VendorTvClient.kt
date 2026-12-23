@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.CertificatePinner
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -61,6 +62,15 @@ class VendorTvClient(private val context: Context) {
         if (value != null && preferences.getString("pin:$brand:$host", null) == null) {
             preferences.edit().putString("pin:$brand:$host", value).apply()
         }
+    }
+
+    private fun clientFor(brand: String, host: String): OkHttpClient {
+        val hex = preferences.getString("pin:$brand:$host", null) ?: return http
+        val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val pin = "sha256/" + Base64.encodeToString(bytes, Base64.NO_WRAP)
+        return http.newBuilder()
+            .certificatePinner(CertificatePinner.Builder().add(host, pin).build())
+            .build()
     }
 
     @Volatile private var samsungSocket: WebSocket? = null
@@ -150,7 +160,7 @@ class VendorTvClient(private val context: Context) {
         val failed = AtomicReference<String?>(null)
         val pendingPin = AtomicReference<String?>(null)
         val receivedToken = AtomicReference<String?>(null)
-        val socket = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+        val socket = clientFor("Samsung", host).newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 try {
                     pendingPin.set(verifyOrRememberPending("Samsung", host, response))
@@ -239,7 +249,7 @@ class VendorTvClient(private val context: Context) {
         val socketRef = AtomicReference<WebSocket?>(null)
         val pendingPin = AtomicReference<String?>(null)
         val request = Request.Builder().url("$scheme://$host:$port").build()
-        val socket = http.newWebSocket(request, object : WebSocketListener() {
+        val socket = clientFor("LG", host).newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 socketRef.set(webSocket)
                 try {
