@@ -66,6 +66,7 @@ private fun SpectraApp() {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Scan your local network to find nearby televisions.") }
     var manualIp by remember { mutableStateOf("") }
+    var manualBrand by remember { mutableStateOf("Roku") }
     val scope = rememberCoroutineScope()
     val discovery = remember(context) { RokuDiscovery(context) }
     val client = remember { RokuClient() }
@@ -133,8 +134,9 @@ private fun SpectraApp() {
                 Crossfade(targetState = page, label = "spectra-page-transition") { activePage ->
                 when (activePage) {
                     Page.Remote -> RemotePage(selected, status, busy, client, fireClient, vendorClient, googleTvClient, scope) { status = it }
-                    Page.Devices -> DevicesPage(devices, selected, manualIp, busy,
+                    Page.Devices -> DevicesPage(devices, selected, manualIp, manualBrand, busy,
                         onIp = { manualIp = it },
+                        onBrand = { manualBrand = it },
                         onScan = {
                             if (Build.VERSION.SDK_INT >= 33 &&
                                 ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED
@@ -152,17 +154,42 @@ private fun SpectraApp() {
                         },
                         onManual = {
                             val host = manualIp.trim()
+                            val brand = manualBrand
                             if (host.isNotEmpty()) {
                                 busy = true
                                 scope.launch {
-                                    val result = client.verify(TvDevice("Roku at $host", host))
-                                    result.onSuccess { verified ->
-                                        devices = (devices.filterNot { it.host == host } + verified)
-                                        selected = verified
-                                        preferences.edit().putString("last_roku_ip", host).apply()
-                                        status = "Connected to ${verified.name}."
-                                        page = Page.Remote
-                                    }.onFailure { status = it.message ?: "Could not verify this Roku." }
+                                    when (brand) {
+                                        "Roku" -> client.verify(TvDevice("Roku at $host", host)).onSuccess { verified ->
+                                            devices = (devices.filterNot { it.host == host } + verified)
+                                            selected = verified
+                                            preferences.edit().putString("last_roku_ip", host).apply()
+                                            status = "Connected to ${verified.name}."
+                                            page = Page.Remote
+                                        }.onFailure { status = it.message ?: "Could not verify this Roku." }
+                                        "Fire TV" -> fireClient.connect(host).onSuccess {
+                                            val device = TvDevice("Fire TV at $host", host, 5555, brand, verified = true)
+                                            devices = (devices.filterNot { it.host == host } + device)
+                                            selected = device
+                                            status = "Fire TV connected. Approve SPECTRA's ADB key on the TV if prompted."
+                                            page = Page.Remote
+                                        }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
+                                        "Google TV" -> {
+                                            val device = TvDevice("Google TV at $host", host, 6466, brand)
+                                            devices = (devices.filterNot { it.host == host } + device)
+                                            selected = device
+                                            status = "Connecting to Google TV. Pairing may request a code from the television."
+                                            page = Page.Remote
+                                            googleTvClient.connect(host)
+                                        }
+                                        "Samsung", "LG" -> vendorClient.connect(TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand))
+                                            .onSuccess {
+                                                val device = TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, verified = true)
+                                                devices = (devices.filterNot { it.host == host } + device)
+                                                selected = device
+                                                status = "Connection opened. Approve SPECTRA on your $brand TV if prompted."
+                                                page = Page.Remote
+                                            }.onFailure { status = it.message ?: "$brand pairing failed." }
+                                    }
                                     busy = false
                                 }
                             }
@@ -375,8 +402,8 @@ private fun send(client: RokuClient, fireClient: FireTvClient, vendorClient: Ven
 }
 
 @Composable
-private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: String, busy: Boolean,
-                        onIp: (String) -> Unit, onScan: () -> Unit, onManual: () -> Unit,
+private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: String, manualBrand: String, busy: Boolean,
+                        onIp: (String) -> Unit, onBrand: (String) -> Unit, onScan: () -> Unit, onManual: () -> Unit,
                         onConnect: (TvDevice) -> Unit, status: String) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("Your devices", fontSize = 27.sp, fontWeight = FontWeight.Medium)
@@ -387,7 +414,21 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
             Spacer(Modifier.width(8.dp)); Text("Find nearby TVs")
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("Roku IP address · manual fallback") },
+        var brandMenuOpen by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton(onClick = { brandMenuOpen = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Manual connection · $manualBrand")
+            }
+            DropdownMenu(expanded = brandMenuOpen, onDismissRequest = { brandMenuOpen = false }) {
+                listOf("Roku", "Fire TV", "Google TV", "Samsung", "LG").forEach { brand ->
+                    DropdownMenuItem(text = { Text(brand) }, onClick = {
+                        onBrand(brand)
+                        brandMenuOpen = false
+                    })
+                }
+            }
+        }
+        OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("TV local IP address") },
             placeholder = { Text("192.168.1.100") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedButton(onClick = onManual, enabled = !busy && manualIp.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
             Text("Connect by IP")
