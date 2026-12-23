@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -32,8 +35,8 @@ val generateManropeFont by tasks.registering {
         val fontDir = output.get().dir("font").asFile
         fontDir.mkdirs()
         val encoded = source.asFile.readText()
-        java.io.File(fontDir, "manrope.ttf").writeBytes(
-            java.util.Base64.getMimeDecoder().decode(encoded)
+        File(fontDir, "manrope.ttf").writeBytes(
+            Base64.getMimeDecoder().decode(encoded)
         )
     }
 }
