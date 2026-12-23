@@ -39,6 +39,7 @@ import com.almaghribisystems.spectra.data.FireTvClient
 import com.almaghribisystems.spectra.data.RokuClient
 import com.almaghribisystems.spectra.data.RokuDiscovery
 import com.almaghribisystems.spectra.data.TvDevice
+import com.almaghribisystems.spectra.data.VendorTvClient
 import com.almaghribisystems.spectra.ui.SpectraTheme
 import kotlinx.coroutines.launch
 
@@ -66,6 +67,7 @@ private fun SpectraApp() {
     val discovery = remember(context) { RokuDiscovery(context) }
     val client = remember { RokuClient() }
     val fireClient = remember(context) { FireTvClient(context) }
+    val vendorClient = remember(context) { VendorTvClient(context) }
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -106,7 +108,7 @@ private fun SpectraApp() {
                 }
                 Crossfade(targetState = page, label = "spectra-page-transition") { activePage ->
                 when (activePage) {
-                    Page.Remote -> RemotePage(selected, status, busy, client, fireClient, scope) { status = it }
+                    Page.Remote -> RemotePage(selected, status, busy, client, fireClient, vendorClient, scope) { status = it }
                     Page.Devices -> DevicesPage(devices, selected, manualIp, busy,
                         onIp = { manualIp = it },
                         onScan = {
@@ -147,11 +149,17 @@ private fun SpectraApp() {
                                 if (device.brand == "Fire TV") {
                                     fireClient.connect(device.host).onSuccess {
                                         selected = device.copy(verified = true)
-                                        status = "Fire TV authorized. Use its on-screen ADB approval prompt if requested."
+                                        status = "Fire TV connected. Approve SPECTRA's ADB key on the TV if prompted."
                                         page = Page.Remote
                                     }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
+                                } else if (device.brand == "Samsung" || device.brand == "LG") {
+                                    vendorClient.connect(device).onSuccess {
+                                        selected = device.copy(verified = true)
+                                        status = "Connection opened. Approve SPECTRA on your ${device.brand} TV if prompted."
+                                        page = Page.Remote
+                                    }.onFailure { status = it.message ?: "${device.brand} pairing failed." }
                                 } else if (device.brand != "Roku") {
-                                    status = "${device.brand} detected. Its pairing adapter is not available yet."
+                                    status = "${device.brand} detected. This TV protocol is not supported yet."
                                 } else {
                                     client.verify(device).onSuccess { verified ->
                                         selected = verified
@@ -176,7 +184,7 @@ private fun SpectraApp() {
 }
 
 @Composable
-private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client: RokuClient, fireClient: FireTvClient,
+private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient,
                        scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(device?.name ?: "No TV connected", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
@@ -189,55 +197,55 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
         } else {
             Surface(shape = RoundedCornerShape(34.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    RemoteButton("↑", "Up", client, fireClient, device, scope, setStatus)
+                    RemoteButton("↑", "Up", client, fireClient, vendorClient, device, scope, setStatus)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RemoteButton("←", "Left", client, fireClient, device, scope, setStatus)
+                        RemoteButton("←", "Left", client, fireClient, vendorClient, device, scope, setStatus)
                         Spacer(Modifier.width(10.dp))
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(88.dp)) {
                             Box(contentAlignment = Alignment.Center) {
-                                TextButton(onClick = { send(client, fireClient, device, "Select", scope, setStatus) }) {
+                                TextButton(onClick = { send(client, fireClient, vendorClient, device, "Select", scope, setStatus) }) {
                                     Text("OK", color = Color(0xFF17130B), fontWeight = FontWeight.Bold, fontSize = 19.sp)
                                 }
                             }
                         }
                         Spacer(Modifier.width(10.dp))
-                        RemoteButton("→", "Right", client, fireClient, device, scope, setStatus)
+                        RemoteButton("→", "Right", client, fireClient, vendorClient, device, scope, setStatus)
                     }
-                    RemoteButton("↓", "Down", client, fireClient, device, scope, setStatus)
+                    RemoteButton("↓", "Down", client, fireClient, vendorClient, device, scope, setStatus)
                     Spacer(Modifier.height(18.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteButton("⌂", "Home", client, fireClient, device, scope, setStatus)
-                        RemoteButton("↶", "Back", client, fireClient, device, scope, setStatus)
-                        RemoteButton("⋯", "Info", client, fireClient, device, scope, setStatus)
+                        RemoteButton("⌂", "Home", client, fireClient, vendorClient, device, scope, setStatus)
+                        RemoteButton("↶", "Back", client, fireClient, vendorClient, device, scope, setStatus)
+                        RemoteButton("⋯", "Info", client, fireClient, vendorClient, device, scope, setStatus)
                     }
                     Spacer(Modifier.height(18.dp))
                     if (device.isTv) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("−", "VolumeDown", client, fireClient, device, scope, setStatus)
-                            RemoteButton("◖", "VolumeMute", client, fireClient, device, scope, setStatus)
-                            RemoteButton("+", "VolumeUp", client, fireClient, device, scope, setStatus)
+                            RemoteButton("−", "VolumeDown", client, fireClient, vendorClient, device, scope, setStatus)
+                            RemoteButton("◖", "VolumeMute", client, fireClient, vendorClient, device, scope, setStatus)
+                            RemoteButton("+", "VolumeUp", client, fireClient, vendorClient, device, scope, setStatus)
                         }
                     } else {
                         Text("Volume, channel and input controls are available only on Roku TVs.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteButton("⏮", "Rev", client, fireClient, device, scope, setStatus)
-                        RemoteButton("▶", "Play", client, fireClient, device, scope, setStatus)
-                        RemoteButton("⏭", "Fwd", client, fireClient, device, scope, setStatus)
+                        RemoteButton("⏮", "Rev", client, fireClient, vendorClient, device, scope, setStatus)
+                        RemoteButton("▶", "Play", client, fireClient, vendorClient, device, scope, setStatus)
+                        RemoteButton("⏭", "Fwd", client, fireClient, vendorClient, device, scope, setStatus)
                     }
                     if (device.isTv) {
                         Spacer(Modifier.height(12.dp))
                         Text("CHANNEL", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("CH −", "ChannelDown", client, fireClient, device, scope, setStatus)
-                            RemoteButton("CH +", "ChannelUp", client, fireClient, device, scope, setStatus)
+                            RemoteButton("CH −", "ChannelDown", client, fireClient, vendorClient, device, scope, setStatus)
+                            RemoteButton("CH +", "ChannelUp", client, fireClient, vendorClient, device, scope, setStatus)
                         }
                         Text("INPUT", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("TV", "InputTuner", client, fireClient, device, scope, setStatus)
-                            RemoteButton("HDMI 1", "InputHDMI1", client, fireClient, device, scope, setStatus)
-                            RemoteButton("HDMI 2", "InputHDMI2", client, fireClient, device, scope, setStatus)
+                            RemoteButton("TV", "InputTuner", client, fireClient, vendorClient, device, scope, setStatus)
+                            RemoteButton("HDMI 1", "InputHDMI1", client, fireClient, vendorClient, device, scope, setStatus)
+                            RemoteButton("HDMI 2", "InputHDMI2", client, fireClient, vendorClient, device, scope, setStatus)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -245,11 +253,11 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                     listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0)).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             row.forEach { digit ->
-                                RemoteButton(digit.toString(), "Lit_$digit", client, fireClient, device, scope, setStatus)
+                                RemoteButton(digit.toString(), "Lit_$digit", client, fireClient, vendorClient, device, scope, setStatus)
                             }
                         }
                     }
-                    RemoteButton("⌕", "Search", client, fireClient, device, scope, setStatus)
+                    RemoteButton("⌕", "Search", client, fireClient, vendorClient, device, scope, setStatus)
                 }
             }
         }
@@ -260,23 +268,24 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
 }
 
 @Composable
-private fun RemoteButton(label: String, key: String, client: RokuClient, fireClient: FireTvClient, device: TvDevice,
+private fun RemoteButton(label: String, key: String, client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient, device: TvDevice,
                          scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
-    FilledTonalButton(onClick = { send(client, fireClient, device, key, scope, setStatus) },
+    FilledTonalButton(onClick = { send(client, fireClient, vendorClient, device, key, scope, setStatus) },
         modifier = Modifier.padding(4.dp).size(if (key in setOf("Up", "Down")) 64.dp else 58.dp),
         shape = CircleShape, contentPadding = PaddingValues(0.dp)) {
         Text(label, fontSize = 21.sp, fontWeight = FontWeight.Medium)
     }
 }
 
-private fun send(client: RokuClient, fireClient: FireTvClient, device: TvDevice, key: String,
+private fun send(client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient, device: TvDevice, key: String,
                  scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
     scope.launch {
-        if (device.brand == "Fire TV") {
-            fireClient.keypress(key).onSuccess { setStatus("Sent $key") }
+        when (device.brand) {
+            "Fire TV" -> fireClient.keypress(key).onSuccess { setStatus("Sent $key") }
                 .onFailure { setStatus(it.message ?: "Fire TV command failed.") }
-        } else {
-            client.keypress(device, key).onSuccess { setStatus("Sent $key") }
+            "Samsung", "LG" -> vendorClient.keypress(device.brand, key).onSuccess { setStatus("Sent $key") }
+                .onFailure { setStatus(it.message ?: "${device.brand} command failed.") }
+            else -> client.keypress(device, key).onSuccess { setStatus("Sent $key") }
                 .onFailure { setStatus(it.message ?: "Command failed.") }
         }
     }
