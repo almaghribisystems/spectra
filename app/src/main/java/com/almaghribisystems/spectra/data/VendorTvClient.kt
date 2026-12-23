@@ -21,6 +21,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 
+private class PairingPendingException(message: String) : IllegalStateException(message)
+
 /**
  * Session-scoped local-network adapters for Samsung Tizen and LG webOS.
  * Pairing is always initiated by the user and must be approved on the TV.
@@ -155,6 +157,7 @@ class VendorTvClient(private val context: Context) {
                 connectSamsungEndpoint(host, endpoint)
                 return
             } catch (error: Throwable) {
+                if (error is PairingPendingException) throw error
                 last = error
                 samsungSocket?.close(1000, "Retry secure/insecure endpoint")
                 samsungSocket = null
@@ -202,7 +205,10 @@ class VendorTvClient(private val context: Context) {
                         val nested = if (clients != null && clients.length() > 0)
                             clients.optJSONObject(0)?.optJSONObject("attributes")?.optString("token").orEmpty()
                         else ""
-                        receivedToken.set(direct.ifBlank { nested }.takeIf { it.isNotBlank() })
+                        val token = direct.ifBlank { nested }.takeIf { it.isNotBlank() }
+                        receivedToken.set(token)
+                        token?.let { preferences.edit().putString("samsung-token:$host", it).apply() }
+                        pendingPin.get()?.let { savePin("Samsung", host, it) }
                         authorized.countDown()
                     }
                     "ms.channel.unauthorized" -> {
@@ -231,8 +237,10 @@ class VendorTvClient(private val context: Context) {
         check(opened.await(10, TimeUnit.SECONDS)) { "Samsung TV did not answer on port $port." }
         failed.get()?.let { error(it) }
         samsungSocket = socket
-        check(authorized.await(25, TimeUnit.SECONDS)) {
-            "Pairing request sent to Samsung TV on port $port. Approve SPECTRA on the TV, then retry."
+        if (!authorized.await(60, TimeUnit.SECONDS)) {
+            // Keep the live socket open while the TV is waiting for approval. Falling back
+            // to port 8001 here closes the secure pairing prompt and makes authorization fail.
+            throw PairingPendingException("Pairing request sent to Samsung TV on port $port. Approve SPECTRA on the TV; the request is still waiting.")
         }
         failed.get()?.let { socket.close(1000, "Authorization failed"); error(it) }
         savePin("Samsung", host, pendingPin.get())
@@ -248,6 +256,7 @@ class VendorTvClient(private val context: Context) {
                 connectLgEndpoint(host, endpoint)
                 return
             } catch (error: Throwable) {
+                if (error is PairingPendingException) throw error
                 last = error
                 lgSocket?.close(1000, "Retry webOS endpoint")
                 lgSocket = null
@@ -290,6 +299,7 @@ class VendorTvClient(private val context: Context) {
                         val key = json.optJSONObject("payload")?.optString("client-key").orEmpty()
                         if (key.isNotBlank()) preferences.edit().putString("lg-client-key:$host", key).apply()
                         lgRegistered = true
+                        pendingPin.get()?.let { savePin("LG", host, it) }
                         registered.countDown()
                     }
                     "error" -> if (!lgRegistered) {
@@ -317,8 +327,10 @@ class VendorTvClient(private val context: Context) {
         check(opened.await(10, TimeUnit.SECONDS)) { "LG TV did not answer on webOS port $port." }
         failed.get()?.let { error(it) }
         lgSocket = socketRef.get() ?: socket
-        check(registered.await(35, TimeUnit.SECONDS)) {
-            "Pairing request sent to LG TV on port $port. Approve SPECTRA on the television, then retry."
+        if (!registered.await(60, TimeUnit.SECONDS)) {
+            // Preserve the registration socket so the TV approval prompt is not cancelled
+            // by immediately falling back to the alternate webOS port.
+            throw PairingPendingException("Pairing request sent to LG TV on port $port. Approve SPECTRA on the television; the request is still waiting.")
         }
         failed.get()?.let { lgSocket?.close(1000, "Registration failed"); error(it) }
         check(lgRegistered) { "LG TV registration was not confirmed. Approve SPECTRA on the TV." }
