@@ -1,0 +1,193 @@
+package com.almaghribisystems.spectra.data
+
+import android.content.Context
+import android.util.Base64
+import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+
+/**
+ * Session-scoped local-network adapters for Samsung Tizen and LG webOS.
+ * Pairing is always initiated by the user and must be approved on the TV.
+ * No TV credentials or pairing tokens are persisted by this class.
+ */
+class VendorTvClient(private val context: Context) {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    @Volatile private var samsungSocket: WebSocket? = null
+    @Volatile private var lgSocket: WebSocket? = null
+    @Volatile private var lgRegistered = false
+
+    suspend fun connect(device: TvDevice): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            requireLocal(device.host)
+            when (device.brand) {
+                "Samsung" -> connectSamsung(device.host)
+                "LG" -> connectLg(device.host)
+                else -> error("This adapter does not support ${device.brand}.")
+            }
+        }
+    }
+
+    suspend fun keypress(brand: String, key: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            when (brand) {
+                "Samsung" -> {
+                    val socket = samsungSocket ?: error("Pair with the Samsung TV first.")
+                    val remoteKey = samsungKeys[key] ?: error("Unsupported Samsung command.")
+                    val message = JSONObject()
+                        .put("method", "ms.remote.control")
+                        .put("params", JSONObject()
+                            .put("Cmd", "Click")
+                            .put("DataOfCmd", remoteKey)
+                            .put("Option", "false")
+                            .put("TypeOfRemote", "SendRemoteKey"))
+                    check(socket.send(message.toString())) { "Samsung TV connection was closed." }
+                }
+                "LG" -> {
+                    val socket = lgSocket ?: error("Pair with the LG TV first.")
+                    check(lgRegistered) { "Approve SPECTRA on the LG TV to finish pairing." }
+                    val remoteKey = lgKeys[key] ?: error("Unsupported LG command.")
+                    val message = JSONObject()
+                        .put("type", "request")
+                        .put("id", "spectra-${System.nanoTime()}")
+                        .put("uri", "ssap://com.webos.service.networkinput/sendSpecialKey")
+                        .put("payload", JSONObject().put("key", remoteKey))
+                    check(socket.send(message.toString())) { "LG TV connection was closed." }
+                }
+                else -> error("Unsupported TV brand.")
+            }
+        }
+    }
+
+    suspend fun disconnect() = withContext(Dispatchers.IO) {
+        samsungSocket?.close(1000, "SPECTRA disconnect")
+        lgSocket?.close(1000, "SPECTRA disconnect")
+        samsungSocket = null
+        lgSocket = null
+        lgRegistered = false
+    }
+
+    private fun connectSamsung(host: String) {
+        samsungSocket?.close(1000, "Reconnect")
+        val appName = Base64.encodeToString("SPECTRA".toByteArray(), Base64.NO_WRAP)
+        val request = Request.Builder()
+            .url("ws://$host:8001/api/v2/channels/samsung.remote.control?name=$appName")
+            .build()
+        val opened = CountDownLatch(1)
+        val failed = AtomicReference<String?>(null)
+        val socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened.countDown()
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                failed.set(t.message ?: "Samsung connection failed.")
+                opened.countDown()
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (samsungSocket === webSocket) samsungSocket = null
+            }
+        })
+        check(opened.await(8, TimeUnit.SECONDS)) { "Samsung TV did not respond. Check that remote control is enabled." }
+        failed.get()?.let { error(it) }
+        samsungSocket = socket
+        // Samsung firmware displays its native authorization prompt after channel registration.
+    }
+
+    private fun connectLg(host: String) {
+        lgSocket?.close(1000, "Reconnect")
+        lgRegistered = false
+        val request = Request.Builder().url("ws://$host:3000").build()
+        val opened = CountDownLatch(1)
+        val failed = AtomicReference<String?>(null)
+        val socketRef = AtomicReference<WebSocket?>(null)
+        val socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                socketRef.set(webSocket)
+                opened.countDown()
+                webSocket.send(registrationRequest())
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+                if (json.optString("type") == "registered") lgRegistered = true
+                if (json.optString("type") == "error" && !lgRegistered) {
+                    failed.set(json.optString("error", "LG pairing was rejected."))
+                }
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                failed.set(t.message ?: "LG connection failed.")
+                opened.countDown()
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (lgSocket === webSocket) {
+                    lgSocket = null
+                    lgRegistered = false
+                }
+            }
+        })
+        check(opened.await(8, TimeUnit.SECONDS)) { "LG TV did not respond on webOS remote port 3000." }
+        failed.get()?.let { error(it) }
+        lgSocket = socketRef.get() ?: socket
+        // Registration remains pending until the user approves the TV's on-screen prompt.
+    }
+
+    private fun registrationRequest(): String = JSONObject()
+        .put("type", "register")
+        .put("id", "spectra-register")
+        .put("payload", JSONObject()
+            .put("pairingType", "PROMPT")
+            .put("manifest", JSONObject()
+                .put("manifestVersion", 1)
+                .put("appVersion", "1.0.0")
+                .put("appId", "com.almaghribisystems.spectra")
+                .put("vendorId", "com.almaghribisystems")
+                .put("localizedAppNames", JSONObject().put("", "SPECTRA"))
+                .put("localizedVendorNames", JSONObject().put("", "AlMaghribi Systems"))
+                .put("permissions", org.json.JSONArray(listOf(
+                    "CONTROL_AUDIO", "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_POWER",
+                    "CONTROL_TV", "LAUNCH", "LAUNCH_WEBAPP", "READ_CURRENT_CHANNEL",
+                    "READ_RUNNING_APPS", "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST"
+                )))))
+        .toString()
+
+    private fun requireLocal(host: String) {
+        val address = InetAddress.getByName(host)
+        require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) {
+            "For security, SPECTRA only connects to private local-network devices."
+        }
+    }
+
+    private companion object {
+        val samsungKeys = mapOf(
+            "Home" to "KEY_HOME", "Back" to "KEY_RETURN", "Up" to "KEY_UP",
+            "Down" to "KEY_DOWN", "Left" to "KEY_LEFT", "Right" to "KEY_RIGHT",
+            "Select" to "KEY_ENTER", "Enter" to "KEY_ENTER", "Play" to "KEY_PLAY",
+            "Pause" to "KEY_PAUSE", "Rev" to "KEY_REWIND", "Fwd" to "KEY_FF",
+            "VolumeUp" to "KEY_VOLUP", "VolumeDown" to "KEY_VOLDOWN",
+            "VolumeMute" to "KEY_MUTE", "ChannelUp" to "KEY_CHUP",
+            "ChannelDown" to "KEY_CHDOWN", "PowerOff" to "KEY_POWER"
+        )
+        val lgKeys = mapOf(
+            "Home" to "HOME", "Back" to "BACK", "Up" to "UP",
+            "Down" to "DOWN", "Left" to "LEFT", "Right" to "RIGHT",
+            "Select" to "ENTER", "Enter" to "ENTER", "Play" to "PLAY",
+            "Pause" to "PAUSE", "Rev" to "REWIND", "Fwd" to "FASTFORWARD",
+            "VolumeUp" to "VOLUMEUP", "VolumeDown" to "VOLUMEDOWN",
+            "VolumeMute" to "MUTE", "ChannelUp" to "CHANNELUP",
+            "ChannelDown" to "CHANNELDOWN", "PowerOff" to "POWER"
+        )
+    }
+}
