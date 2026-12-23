@@ -30,6 +30,7 @@ object KeyManagerHelper {
     private const val KEY_ALIAS = "spectra_google_tv_remote"
     private const val PREFS_NAME = "spectra_google_tv_pairings"
     private const val KEY_PAIRED_PREFIX = "host_paired_"
+    private const val KEY_CERT_PIN_PREFIX = "host_cert_sha256_"
 
     fun isHostPaired(context: Context, host: String): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -40,6 +41,17 @@ object KeyManagerHelper {
             .edit().putBoolean(KEY_PAIRED_PREFIX + host, paired).apply()
     }
 
+    fun pinHostCertificate(context: Context, host: String, certificate: X509Certificate) {
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { b -> "%02X".format(b) }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_CERT_PIN_PREFIX + host, fingerprint).apply()
+    }
+
+    fun verifyHostCertificate(context: Context, host: String, certificate: X509Certificate) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val expected = prefs.getString(KEY_CERT_PIN_PREFIX + host, null) ?: throw SecurityException("No trusted TV certificate is stored. Pair with the TV again.")
+        val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { b -> "%02X".format(b) }
+        if (!MessageDigest.isEqual(expected.toByteArray(), actual.toByteArray())) throw SecurityException("The Google TV certificate changed. Re-pair only if you recognize this television.")
+    }
     fun getOrCreateSslContext(context: Context, clientName: String = "SPECTRA"): SSLContext {
         val keyStore = getOrCreateKeyStore(clientName)
         val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).run {
