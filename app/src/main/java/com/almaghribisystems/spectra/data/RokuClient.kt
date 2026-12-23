@@ -1,0 +1,44 @@
+package com.almaghribisystems.spectra.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+
+class RokuClient {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun verify(device: TvDevice): Result<TvDevice> = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder().url("${device.baseUrl}/query/device-info").get().build()
+            http.newCall(request).execute().use { response ->
+                check(response.isSuccessful) { "TV did not accept the connection (HTTP ${response.code})." }
+                val body = response.body?.string().orEmpty()
+                check(body.contains("device-info", ignoreCase = true) || body.contains("model-name", ignoreCase = true)) {
+                    "The device did not return Roku device information."
+                }
+                val model = Regex("<model-name>(.*?)</model-name>", RegexOption.IGNORE_CASE)
+                    .find(body)?.groupValues?.getOrNull(1)
+                device.copy(model = model, verified = true)
+            }
+        }
+    }
+
+    suspend fun keypress(device: TvDevice, key: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val allowed = setOf("Home", "Back", "Up", "Down", "Left", "Right", "Select", "Enter",
+            "Play", "Pause", "Rev", "Fwd", "Info", "InstantReplay", "VolumeUp", "VolumeDown", "VolumeMute")
+        if (key !in allowed) return@withContext Result.failure(IllegalArgumentException("Unsupported Roku command."))
+        runCatching {
+            check(device.verified) { "Connect and verify the Roku TV first." }
+            val request = Request.Builder().url("${device.baseUrl}/keypress/$key").post(okhttp3.RequestBody.create(null, ByteArray(0))).build()
+            http.newCall(request).execute().use { response ->
+                check(response.isSuccessful) { "TV command failed (HTTP ${response.code})." }
+            }
+        }
+    }
+}
