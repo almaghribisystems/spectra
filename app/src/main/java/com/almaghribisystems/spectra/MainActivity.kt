@@ -124,8 +124,8 @@ private fun SpectraApp() {
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp)) {
                 Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("S P E C T R A", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 3.sp)
-                        Text("CONTROL BEYOND LIMITS.", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
+                        Text("SPECTRA", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.8.sp)
+                        Text("CONTROL BEYOND LIMITS", fontSize = 9.sp, letterSpacing = 1.8.sp, color = MaterialTheme.colorScheme.secondary)
                     }
                     Box(Modifier.size(38.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.Wifi, contentDescription = "Local network", tint = MaterialTheme.colorScheme.primary)
@@ -409,47 +409,90 @@ private fun send(client: RokuClient, fireClient: FireTvClient, vendorClient: Ven
 private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: String, manualBrand: String, busy: Boolean,
                         onIp: (String) -> Unit, onBrand: (String) -> Unit, onScan: () -> Unit, onManual: () -> Unit,
                         onConnect: (TvDevice) -> Unit, status: String) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text("Your devices", fontSize = 27.sp, fontWeight = FontWeight.Medium)
-        Text("Find a TV on your local network.", color = MaterialTheme.colorScheme.secondary)
-        Spacer(Modifier.height(18.dp))
-        Button(onClick = onScan, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.Search, null)
-            Spacer(Modifier.width(8.dp)); Text("Find nearby TVs")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Devices", style = MaterialTheme.typography.headlineLarge)
+            Text("Connect to a television on the same Wi-Fi network.", color = MaterialTheme.colorScheme.secondary)
         }
-        Spacer(Modifier.height(12.dp))
-        var brandMenuOpen by remember { mutableStateOf(false) }
-        Box {
-            OutlinedButton(onClick = { brandMenuOpen = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Text("Manual connection · $manualBrand")
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Nearby televisions", style = MaterialTheme.typography.titleMedium)
+                        Text("Scan your local network", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                    }
+                    Text("LOCAL", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Button(onClick = onScan, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.Search, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (busy) "Searching…" else "Find nearby TVs")
+                }
+                Text("A TV appearing here means it was discovered, not yet paired. SPECTRA enables the remote only after the TV accepts a control connection.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
             }
-            DropdownMenu(expanded = brandMenuOpen, onDismissRequest = { brandMenuOpen = false }) {
-                listOf("Roku", "Fire TV", "Google TV", "Samsung", "LG").forEach { brand ->
-                    DropdownMenuItem(text = { Text(brand) }, onClick = {
-                        onBrand(brand)
-                        brandMenuOpen = false
-                    })
+        }
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Manual connection", style = MaterialTheme.typography.titleMedium)
+                var brandMenuOpen by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { brandMenuOpen = true }, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                        Text("TV platform  ·  $manualBrand")
+                        Spacer(Modifier.weight(1f))
+                        Icon(Icons.Rounded.ExpandMore, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = brandMenuOpen, onDismissRequest = { brandMenuOpen = false }) {
+                        listOf("Roku", "Fire TV", "Google TV", "Samsung", "LG").forEach { brand ->
+                            DropdownMenuItem(text = { Text(brand) }, onClick = {
+                                onBrand(brand); brandMenuOpen = false
+                            })
+                        }
+                    }
+                }
+                OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("TV IP address") },
+                    placeholder = { Text("192.168.1.100") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    shape = RoundedCornerShape(14.dp))
+                OutlinedButton(onClick = onManual, enabled = !busy && manualIp.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                    Text("Connect by IP")
                 }
             }
         }
-        OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("TV local IP address") },
-            placeholder = { Text("192.168.1.100") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedButton(onClick = onManual, enabled = !busy && manualIp.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-            Text("Connect by IP")
+        if (devices.isNotEmpty()) {
+            Text("FOUND ON YOUR NETWORK", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary, letterSpacing = 1.5.sp)
+            devices.forEach { device ->
+                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Tv, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(device.model ?: device.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                            Text("\${device.brand}  ·  \${device.host}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary, maxLines = 1)
+                            Text(if (selected?.host == device.host && selected.verified) "Paired and ready"
+                                else "Found · pairing required", style = MaterialTheme.typography.labelSmall,
+                                color = if (selected?.host == device.host && selected.verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
+                        }
+                        TextButton(onClick = { onConnect(device) }, enabled = !busy && !(selected?.host == device.host && selected.verified)) {
+                            Text(if (selected?.host == device.host && selected.verified) "Ready" else "Pair")
+                        }
+                    }
+                }
+            }
         }
-        Spacer(Modifier.height(18.dp))
-        devices.forEach { device ->
-            ListItem(
-                headlineContent = { Text(device.model ?: device.name) },
-                supportingContent = { Text("${device.brand} · ${device.host} · ${if (device.verified) "Verified" else "Discovered, not paired"}") },
-                leadingContent = { Icon(Icons.Rounded.Tv, null, tint = MaterialTheme.colorScheme.primary) },
-                trailingContent = { TextButton(onClick = { onConnect(device) }) { Text(if (selected?.host == device.host) "Connected" else "Connect") } }
-            )
-            HorizontalDivider()
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
-        Text("Discovery uses local-network device advertisements. Remote control is enabled only for verified protocols; a visible device is not automatically controllable.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+        Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        Spacer(Modifier.height(8.dp))
     }
 }
 
