@@ -792,7 +792,7 @@ private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
         ListItem(headlineContent = { Text("Light appearance") }, supportingContent = { Text("Switch between ivory and graphite themes.") },
             trailingContent = { Switch(checked = light, onCheckedChange = onLight) })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version 1.0.2") })
+        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version 1.0.3") })
         HorizontalDivider()
         Text("LEGAL & SUPPORT", modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
             fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
