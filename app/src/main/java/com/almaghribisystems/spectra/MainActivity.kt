@@ -23,6 +23,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastButtonFactory
+import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaLoadRequestData
+import com.google.android.gms.cast.MediaInfo
+import androidx.mediarouter.app.MediaRouteButton
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -311,12 +318,65 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
 
 @Composable
 private fun CastPage() {
-    Column(Modifier.fillMaxSize()) {
-        Text("Cast & mirror", fontSize = 27.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(12.dp))
-        Text("Media sharing is not enabled in this build.", color = MaterialTheme.colorScheme.primary)
+    val context = LocalContext.current
+    var mediaUrl by remember { mutableStateOf("") }
+    var castStatus by remember { mutableStateOf("Choose a Google Cast receiver, then enter a media URL.") }
+    val castContext = remember(context) { runCatching { CastContext.getSharedInstance(context) }.getOrNull() }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Text("Cast media", fontSize = 27.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(8.dp))
-        Text("SPECTRA will only offer casting or screen mirroring when a compatible receiver and transport are available. Android screen capture requires your explicit system permission; this screen does not pretend to stream video.", color = MaterialTheme.colorScheme.secondary)
+        Text("Stream a compatible online audio or video URL to Chromecast and Google Cast-enabled displays.",
+            color = MaterialTheme.colorScheme.secondary)
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("CAST DEVICE", fontSize = 10.sp, letterSpacing = 2.sp,
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            AndroidView(factory = { viewContext ->
+                MediaRouteButton(viewContext).also { button ->
+                    runCatching { CastButtonFactory.setUpMediaRouteButton(viewContext, button) }
+                }
+            }, modifier = Modifier.size(52.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(value = mediaUrl, onValueChange = { mediaUrl = it },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Media URL") }, placeholder = { Text("https://example.com/video.mp4") })
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = {
+            val uri = runCatching { android.net.Uri.parse(mediaUrl.trim()) }.getOrNull()
+            if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                castStatus = "Enter a valid public HTTP or HTTPS media URL."
+            } else {
+                val remote = castContext?.sessionManager?.currentCastSession?.remoteMediaClient
+                if (remote == null) {
+                    castStatus = "Connect to a Cast device using the device button first."
+                } else {
+                    val pathName = uri.path.orEmpty().lowercase()
+                    val mime = when {
+                        pathName.endsWith(".mp4") -> "video/mp4"
+                        pathName.endsWith(".m3u8") -> "application/x-mpegURL"
+                        pathName.endsWith(".mp3") -> "audio/mpeg"
+                        pathName.endsWith(".m4a") -> "audio/mp4"
+                        pathName.endsWith(".webm") -> "video/webm"
+                        else -> "application/octet-stream"
+                    }
+                    val mediaType = if (mime.startsWith("audio/")) MediaMetadata.MEDIA_TYPE_MUSIC_TRACK else MediaMetadata.MEDIA_TYPE_MOVIE
+                    val metadata = MediaMetadata(mediaType)
+                    val info = MediaInfo.Builder(uri.toString()).setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+                        .setContentType(mime).setMetadata(metadata).build()
+                    runCatching {
+                        remote.load(MediaLoadRequestData.Builder().setMediaInfo(info).build())
+                        castStatus = "Media request sent to the selected Cast receiver."
+                    }.onFailure { castStatus = it.message ?: "Unable to start casting." }
+                }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Start casting") }
+        Spacer(Modifier.height(14.dp))
+        Text(castStatus, color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
+        Spacer(Modifier.height(18.dp))
+        Text("This sends media URLs to a Cast receiver; it does not mirror your phone display. DRM-protected services may require their own official Cast integration.",
+            color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
     }
 }
 
