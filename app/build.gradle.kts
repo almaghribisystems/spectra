@@ -36,6 +36,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.8.9")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // ADB transport for Fire TV devices where the user explicitly enables and authorizes network debugging.
+    implementation("dev.mobile:dadb:1.2.10")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
