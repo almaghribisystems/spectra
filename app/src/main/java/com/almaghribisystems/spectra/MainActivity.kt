@@ -203,6 +203,10 @@ private fun SpectraApp() {
                                         status = "Fire TV connected. Approve SPECTRA's ADB key on the TV if prompted."
                                         page = Page.Remote
                                     }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
+                                } else if (device.brand == "Google Cast") {
+                                    selected = null
+                                    page = Page.Cast
+                                    status = "Google Cast receiver found. Use the Cast screen to send a compatible media URL; this receiver does not expose the Android TV remote-pairing protocol."
                                 } else if (device.brand == "Google TV") {
                                     selected = device
                                     page = Page.Remote
