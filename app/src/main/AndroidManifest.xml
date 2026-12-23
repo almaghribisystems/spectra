@@ -6,12 +6,14 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <application
+        android:usesCleartextTraffic="true"
         android:allowBackup="false"
         android:label="SPECTRA"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true"
         android:supportsRtl="true">
+        <meta-data android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME" android:value="com.almaghribisystems.spectra.SpectraCastOptionsProvider" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
