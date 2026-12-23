@@ -47,7 +47,7 @@ class VendorTvClient(private val context: Context) {
 
     private fun fingerprint(response: Response): String? {
         val cert = response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate ?: return null
-        return MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+        return MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
