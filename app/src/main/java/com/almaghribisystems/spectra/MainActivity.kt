@@ -120,8 +120,10 @@ private fun SpectraApp() {
                 .putString("selected_tv_host", device.host)
                 .putString("selected_tv_brand", device.brand)
                 .apply()
-            if (device.verified && devices.none { it.host == device.host && it.brand == device.brand }) {
-                devices = devices + device
+            if (device.verified) {
+                val index = devices.indexOfFirst { it.host == device.host && it.brand == device.brand }
+                devices = if (index >= 0) devices.toMutableList().also { it[index] = device }
+                    else devices + device
             }
         }
     }
