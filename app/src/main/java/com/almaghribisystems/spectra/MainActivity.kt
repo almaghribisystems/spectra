@@ -41,14 +41,10 @@ private fun SpectraApp() {
     val preferences = remember(context) { context.getSharedPreferences("spectra_local", android.content.Context.MODE_PRIVATE) }
     var page by remember { mutableStateOf(Page.Remote) }
     var light by remember { mutableStateOf(preferences.getBoolean("light_theme", false)) }
-    var devices by remember {
-        mutableStateOf(preferences.getString("last_roku_ip", null)?.let {
-            listOf(TvDevice("Saved Roku", it))
-        } ?: emptyList())
-    }
+    var devices by remember { mutableStateOf<List<TvDevice>>(emptyList()) }
     var selected by remember { mutableStateOf<TvDevice?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Discover a Roku TV on your Wi-Fi network to begin.") }
+    var status by remember { mutableStateOf("Scan your local network to find nearby televisions.") }
     var manualIp by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val discovery = remember(context) { RokuDiscovery(context) }
@@ -93,7 +89,7 @@ private fun SpectraApp() {
                             busy = true; status = "Searching local network…"
                             scope.launch {
                                 runCatching { discovery.scan() }
-                                    .onSuccess { devices = it; status = if (it.isEmpty()) "No Roku devices found. Check that your phone and TV share the same Wi-Fi." else "${it.size} Roku device(s) found." }
+                                    .onSuccess { devices = it; status = if (it.isEmpty()) "No discoverable devices found. Check Wi-Fi and ensure device discovery is enabled on your TV." else "${it.size} network device(s) found. Select a supported TV to continue." }
                                     .onFailure { status = it.message ?: "Discovery failed." }
                                 busy = false
                             }
@@ -118,12 +114,16 @@ private fun SpectraApp() {
                         onConnect = { device ->
                             busy = true
                             scope.launch {
-                                client.verify(device).onSuccess { verified ->
-                                    selected = verified
-                                    preferences.edit().putString("last_roku_ip", verified.host).apply()
-                                    status = "Connected · ${verified.model ?: verified.name}"
-                                    page = Page.Remote
-                                }.onFailure { status = it.message ?: "Connection failed." }
+                                if (device.brand != "Roku") {
+                                    status = "${device.brand} detected. A compatible pairing adapter is not available for this model yet."
+                                } else {
+                                    client.verify(device).onSuccess { verified ->
+                                        selected = verified
+                                        preferences.edit().putString("last_roku_ip", verified.host).apply()
+                                        status = "Connected · ${verified.model ?: verified.name}"
+                                        page = Page.Remote
+                                    }.onFailure { status = it.message ?: "Connection failed. Check that Roku external control is enabled." }
+                                }
                                 busy = false
                             }
                         }, status = status)
@@ -148,7 +148,7 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
         Spacer(Modifier.height(22.dp))
         if (device == null) {
             Text("Your remote is ready.", fontSize = 23.sp, fontWeight = FontWeight.Medium)
-            Text("Connect a Roku device from Devices to activate controls.", color = MaterialTheme.colorScheme.secondary)
+            Text("Find a television on your Wi-Fi network to begin pairing.", color = MaterialTheme.colorScheme.secondary)
         } else {
             Surface(shape = RoundedCornerShape(34.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -250,10 +250,10 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
         Spacer(Modifier.height(18.dp))
         Button(onClick = onScan, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.Search, null)
-            Spacer(Modifier.width(8.dp)); Text("Scan for Roku TVs")
+            Spacer(Modifier.width(8.dp)); Text("Find nearby TVs")
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("Roku TV IP address") },
+        OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("TV IP address") },
             placeholder = { Text("192.168.1.100") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedButton(onClick = onManual, enabled = !busy && manualIp.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
             Text("Connect by IP")
@@ -270,7 +270,7 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
         }
         Spacer(Modifier.height(12.dp))
         Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
-        Text("Currently implemented: Roku ECP discovery and remote commands. Other TV platforms are not yet enabled.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+        Text("Discovery uses local-network device advertisements. Remote control is enabled only for verified protocols; a visible device is not automatically controllable.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
     }
 }
 
