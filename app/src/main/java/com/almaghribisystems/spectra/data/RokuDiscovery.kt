@@ -24,8 +24,10 @@ class RokuDiscovery(private val context: Context) {
         val found = linkedMapOf<String, TvDevice>()
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val multicast = wifi.createMulticastLock("spectra-ssdp-discovery").apply { setReferenceCounted(false) }
-        multicast.acquire()
+        var multicastAcquired = false
         try {
+            multicast.acquire()
+            multicastAcquired = true
             DatagramSocket(null).use { socket ->
                 socket.reuseAddress = true
                 socket.soTimeout = 400
@@ -77,58 +79,114 @@ class RokuDiscovery(private val context: Context) {
             }
             discoverMdns(found)
         } finally {
-            if (multicast.isHeld) multicast.release()
+            if (multicastAcquired && multicast.isHeld) runCatching { multicast.release() }
         }
         found.values.toList()
     }
 
 
+    /**
+     * Android NsdManager permits only one active resolveService request at a time.
+     * Discover and resolve service types sequentially to avoid IllegalArgumentException
+     * and silently losing devices when several TVs advertise at once.
+     */
     private fun discoverMdns(found: MutableMap<String, TvDevice>) {
-        val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
-        val types = listOf("_webos-second-screen._tcp.", "_samsungmsf._tcp.", "_googlecast._tcp.", "_androidtvremote2._tcp.", "_airplay._tcp.")
-        val latch = CountDownLatch(types.size)
-        val listeners = mutableListOf<NsdManager.DiscoveryListener>()
+        val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
+        val types = listOf(
+            "_webos-second-screen._tcp.",
+            "_samsungmsf._tcp.",
+            "_googlecast._tcp.",
+            "_androidtvremote2._tcp.",
+            "_airplay._tcp."
+        )
+
         types.forEach { type ->
+            val discoveryStopped = CountDownLatch(1)
+            val resolutionFinished = CountDownLatch(1)
+            val resolving = java.util.concurrent.atomic.AtomicBoolean(false)
+            val resolved = java.util.concurrent.atomic.AtomicBoolean(false)
+
             val listener = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(serviceType: String) = Unit
+
                 override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                    runCatching {
+                    if (!resolving.compareAndSet(false, true)) return
+                    try {
                         nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                                resolving.set(false)
+                                resolutionFinished.countDown()
+                            }
+
                             override fun onServiceResolved(info: NsdServiceInfo) {
-                                val host = info.host?.hostAddress ?: return
-                                val brand = when {
-                                    info.serviceType.contains("webos") -> "LG"
-                                    info.serviceType.contains("samsung") -> "Samsung"
-                                    info.serviceType.contains("googlecast") -> "Google Cast"
-                                    info.serviceType.contains("androidtv") -> "Google TV"
-                                    info.serviceType.contains("airplay") -> "AirPlay receiver"
-                                    else -> "Unknown"
-                                }
-                                synchronized(found) {
-                                    found["$host:$brand"] = TvDevice(info.serviceName, host, info.port, brand, isTv = brand in setOf("Samsung", "LG", "Google TV"))
+                                try {
+                                    val host = info.host?.hostAddress
+                                    if (!host.isNullOrBlank()) {
+                                        val brand = when {
+                                            info.serviceType.contains("webos") -> "LG"
+                                            info.serviceType.contains("samsung") -> "Samsung"
+                                            info.serviceType.contains("googlecast") -> "Google Cast"
+                                            info.serviceType.contains("androidtvremote2") -> "Google TV"
+                                            info.serviceType.contains("airplay") -> "AirPlay receiver"
+                                            else -> "Unknown"
+                                        }
+                                        val port = when (brand) {
+                                            "Samsung" -> 8001
+                                            "LG" -> 3000
+                                            "Google TV" -> 6466
+                                            else -> info.port
+                                        }
+                                        synchronized(found) {
+                                            found["$host:$brand"] = TvDevice(
+                                                info.serviceName, host, port, brand,
+                                                isTv = brand in setOf("Samsung", "LG", "Google TV")
+                                            )
+                                        }
+                                    }
+                                } finally {
+                                    resolved.set(true)
+                                    resolving.set(false)
+                                    resolutionFinished.countDown()
                                 }
                             }
                         })
+                    } catch (_: IllegalArgumentException) {
+                        resolving.set(false)
+                        resolutionFinished.countDown()
+                    } catch (_: SecurityException) {
+                        resolving.set(false)
+                        resolutionFinished.countDown()
                     }
                 }
+
                 override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
-                override fun onDiscoveryStopped(serviceType: String) { latch.countDown() }
+                override fun onDiscoveryStopped(serviceType: String) { discoveryStopped.countDown() }
                 override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                     runCatching { nsd.stopServiceDiscovery(this) }
-                    latch.countDown()
+                    discoveryStopped.countDown()
                 }
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
                     runCatching { nsd.stopServiceDiscovery(this) }
-                    latch.countDown()
+                    discoveryStopped.countDown()
                 }
             }
-            listeners += listener
-            runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }
-                .onFailure { latch.countDown() }
+
+            try {
+                nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener)
+                // Give this service type time to advertise, then stop before resolving the next type.
+                Thread.sleep(650)
+            } catch (_: SecurityException) {
+                // Permission or OS policy denied this discovery type; continue with others.
+            } catch (_: IllegalArgumentException) {
+                // Unsupported service type on this Android build.
+            } finally {
+                runCatching { nsd.stopServiceDiscovery(listener) }
+                discoveryStopped.await(700, TimeUnit.MILLISECONDS)
+                if (resolving.get()) resolutionFinished.await(1200, TimeUnit.MILLISECONDS)
+                // Do not start another resolve until this one has completed or timed out.
+                if (resolving.get()) Thread.sleep(150)
+            }
         }
-        latch.await(2500, TimeUnit.MILLISECONDS)
-        listeners.forEach { listener -> runCatching { nsd.stopServiceDiscovery(listener) } }
     }
 
     private fun readDescription(location: String): String = runCatching {
