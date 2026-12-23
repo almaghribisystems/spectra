@@ -1,4 +1,5 @@
 name: Android build
+# Rebuild trigger: verify the current SPECTRA launcher resources and app package.
 on:
   push:
     branches: [ main ]
