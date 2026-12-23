@@ -191,6 +191,15 @@ private fun SpectraApp() {
                         },
                         onConnect = { device ->
                             busy = true
+                            status = when (device.brand) {
+                                "Samsung" -> "Sending a secure pairing request to the Samsung TV. Watch the TV screen and approve SPECTRA."
+                                "LG" -> "Sending a webOS pairing request to the LG TV. Watch the TV screen and approve SPECTRA."
+                                "Google TV" -> "Starting Google TV's native pairing handshake…"
+                                "Fire TV" -> "Opening the Fire TV ADB authorization handshake…"
+                                "Roku" -> "Checking Roku's local control endpoint…"
+                                "Google Cast" -> "Opening the Cast receiver flow. This is media casting, not TV remote pairing."
+                                else -> "Checking whether this device exposes a supported remote-control protocol…"
+                            }
                             scope.launch {
                                 if (device.brand == "Fire TV") {
                                     fireClient.connect(device.host).onSuccess {
