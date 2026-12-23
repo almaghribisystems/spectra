@@ -50,14 +50,56 @@ class MainActivity : ComponentActivity() {
 
 private enum class Page { Remote, Devices, ScreenShare, Settings }
 
+private fun loadPairedDevices(preferences: android.content.SharedPreferences): List<TvDevice> {
+    val array = runCatching { org.json.JSONArray(preferences.getString("paired_devices", "[]")) }.getOrNull()
+        ?: return emptyList()
+    return buildList {
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val host = item.optString("host")
+            val brand = item.optString("brand")
+            if (host.isBlank() || brand.isBlank()) continue
+            add(TvDevice(
+                name = item.optString("name", "$brand TV"),
+                host = host,
+                port = item.optInt("port", 0),
+                brand = brand,
+                model = item.optString("model").takeIf { it.isNotBlank() },
+                verified = true,
+                isTv = item.optBoolean("isTv", true)
+            ))
+        }
+    }
+}
+
+private fun savePairedDevices(preferences: android.content.SharedPreferences, devices: List<TvDevice>) {
+    val array = org.json.JSONArray()
+    devices.filter { it.verified }.distinctBy { "${it.brand}:${it.host}" }.forEach { device ->
+        array.put(org.json.JSONObject()
+            .put("name", device.name)
+            .put("host", device.host)
+            .put("port", device.port)
+            .put("brand", device.brand)
+            .put("model", device.model ?: "")
+            .put("isTv", device.isTv))
+    }
+    preferences.edit().putString("paired_devices", array.toString()).apply()
+}
+
 @Composable
 private fun SpectraApp() {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("spectra_local", android.content.Context.MODE_PRIVATE) }
     var page by remember { mutableStateOf(Page.Remote) }
     var light by remember { mutableStateOf(preferences.getBoolean("light_theme", false)) }
-    var devices by remember { mutableStateOf<List<TvDevice>>(emptyList()) }
-    var selected by remember { mutableStateOf<TvDevice?>(null) }
+    val restoredDevices = remember(preferences) { loadPairedDevices(preferences) }
+    var devices by remember { mutableStateOf(restoredDevices) }
+    var selected by remember {
+        mutableStateOf(restoredDevices.firstOrNull {
+            it.host == preferences.getString("selected_tv_host", null) &&
+                it.brand == preferences.getString("selected_tv_brand", null)
+        })
+    }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Scan your local network to find nearby televisions.") }
     var manualIp by remember { mutableStateOf("") }
@@ -71,6 +113,36 @@ private fun SpectraApp() {
     val googleTvStatus by googleTvClient.status.collectAsState()
     var showGooglePin by remember { mutableStateOf(false) }
     var googlePin by remember { mutableStateOf("") }
+    LaunchedEffect(devices) { savePairedDevices(preferences, devices) }
+    LaunchedEffect(selected) {
+        selected?.let { device ->
+            preferences.edit()
+                .putString("selected_tv_host", device.host)
+                .putString("selected_tv_brand", device.brand)
+                .apply()
+        }
+    }
+    LaunchedEffect(Unit) {
+        val remembered = selected
+        if (remembered != null && remembered.verified) {
+            busy = true
+            page = Page.Remote
+            status = "Restoring your paired ${remembered.brand} connection…"
+            when (remembered.brand) {
+                "Samsung", "LG" -> vendorClient.connect(remembered)
+                    .onSuccess { selected = remembered; status = "Reconnected · ${remembered.name}" }
+                    .onFailure { status = it.message ?: "Could not reconnect to ${remembered.name}. Your pairing is still saved." }
+                "Google TV" -> googleTvClient.connect(remembered.host)
+                "Fire TV" -> fireClient.connect(remembered.host)
+                    .onSuccess { status = "Reconnected · ${remembered.name}" }
+                    .onFailure { status = it.message ?: "Could not reconnect. Your pairing is still saved." }
+                "Roku" -> client.verify(remembered)
+                    .onSuccess { selected = it.copy(verified = true); status = "Reconnected · ${remembered.name}" }
+                    .onFailure { status = it.message ?: "Roku is unavailable. Your saved device remains in SPECTRA." }
+            }
+            busy = false
+        }
+    }
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -99,7 +171,19 @@ private fun SpectraApp() {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = RoundedCornerShape(30.dp),
+                    tonalElevation = 10.dp,
+                    shadowElevation = 12.dp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                NavigationBar(
+                    containerColor = Color.Transparent,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.height(72.dp)
+                ) {
                     Page.entries.forEach { item ->
                         NavigationBarItem(
                             selected = page == item,
@@ -113,6 +197,7 @@ private fun SpectraApp() {
                             label = { Text(when (item) { Page.ScreenShare -> "Screen share"; else -> item.name }) }
                         )
                     }
+                }
                 }
             }
         ) { padding ->
@@ -141,7 +226,10 @@ private fun SpectraApp() {
                                 busy = true; status = "Searching your local network…"
                                 scope.launch {
                                     runCatching { discovery.scan() }
-                                        .onSuccess { devices = it; status = if (it.isEmpty()) "No discoverable devices found. Check Wi-Fi and ensure discovery is enabled on your TV." else "${it.size} network device(s) found. Select a supported TV to continue." }
+                                        .onSuccess {
+                                            devices = (devices.filter { saved -> saved.verified } + it).distinctBy { found -> "${found.brand}:${found.host}" }
+                                            status = if (it.isEmpty()) "No new devices found. Previously paired TVs remain saved." else "${it.size} network device(s) found. Select a supported TV to continue."
+                                        }
                                         .onFailure { status = it.message ?: "Discovery failed." }
                                     busy = false
                                 }
