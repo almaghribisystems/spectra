@@ -71,7 +71,7 @@ class RokuDiscovery(private val context: Context) {
                             else -> location?.let { runCatching { URL(it).port }.getOrDefault(-1) }?.takeIf { it > 0 } ?: 0
                         }
                         val label = friendly.ifBlank { model.ifBlank { "$brand device" } }
-                        val device = TvDevice(label, host, port, brand, model.takeIf { it.isNotBlank() }, false, brand in setOf("Samsung", "LG", "Google TV"))
+                        val device = TvDevice(label, host, port, brand, model.takeIf { it.isNotBlank() }, false, brand in setOf("Samsung", "LG", "Google TV", "Fire TV"))
                         found["$host:$brand"] = device
                     } catch (_: java.net.SocketTimeoutException) {
                     }
@@ -100,91 +100,92 @@ class RokuDiscovery(private val context: Context) {
             "_airplay._tcp."
         )
 
-        types.forEach { type ->
-            val discoveryStopped = CountDownLatch(1)
-            val resolutionFinished = CountDownLatch(1)
-            val resolving = java.util.concurrent.atomic.AtomicBoolean(false)
-            val resolved = java.util.concurrent.atomic.AtomicBoolean(false)
-
+        // NsdManager only allows one outstanding resolveService operation on many Android releases.
+        // Collect all advertisements first, stop discovery, then resolve them one at a time.
+        for (type in types) {
+            val pending = java.util.concurrent.ConcurrentLinkedQueue<NsdServiceInfo>()
+            val stopped = CountDownLatch(1)
             val listener = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(serviceType: String) = Unit
-
                 override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                    if (!resolving.compareAndSet(false, true)) return
-                    try {
-                        nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
-                                resolving.set(false)
-                                resolutionFinished.countDown()
-                            }
-
-                            override fun onServiceResolved(info: NsdServiceInfo) {
-                                try {
-                                    val host = info.host?.hostAddress
-                                    if (!host.isNullOrBlank()) {
-                                        val brand = when {
-                                            info.serviceType.contains("webos") -> "LG"
-                                            info.serviceType.contains("samsung") -> "Samsung"
-                                            info.serviceType.contains("googlecast") -> "Google Cast"
-                                            info.serviceType.contains("androidtvremote2") -> "Google TV"
-                                            info.serviceType.contains("airplay") -> "AirPlay receiver"
-                                            else -> "Unknown"
-                                        }
-                                        val port = when (brand) {
-                                            "Samsung" -> 8001
-                                            "LG" -> 3000
-                                            "Google TV" -> 6466
-                                            else -> info.port
-                                        }
-                                        synchronized(found) {
-                                            found["$host:$brand"] = TvDevice(
-                                                info.serviceName, host, port, brand,
-                                                isTv = brand in setOf("Samsung", "LG", "Google TV")
-                                            )
-                                        }
-                                    }
-                                } finally {
-                                    resolved.set(true)
-                                    resolving.set(false)
-                                    resolutionFinished.countDown()
-                                }
-                            }
-                        })
-                    } catch (_: IllegalArgumentException) {
-                        resolving.set(false)
-                        resolutionFinished.countDown()
-                    } catch (_: SecurityException) {
-                        resolving.set(false)
-                        resolutionFinished.countDown()
-                    }
+                    if (serviceInfo.serviceName.isNotBlank()) pending.offer(serviceInfo)
                 }
-
                 override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
-                override fun onDiscoveryStopped(serviceType: String) { discoveryStopped.countDown() }
+                override fun onDiscoveryStopped(serviceType: String) { stopped.countDown() }
                 override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                     runCatching { nsd.stopServiceDiscovery(this) }
-                    discoveryStopped.countDown()
+                    stopped.countDown()
                 }
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                    runCatching { nsd.stopServiceDiscovery(this) }
-                    discoveryStopped.countDown()
+                    stopped.countDown()
                 }
             }
 
+            var started = false
             try {
                 nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener)
-                // Give this service type time to advertise, then stop before resolving the next type.
-                Thread.sleep(650)
+                started = true
+                Thread.sleep(900)
             } catch (_: SecurityException) {
-                // Permission or OS policy denied this discovery type; continue with others.
+                // Permission or OS policy denied this service type; continue with the others.
             } catch (_: IllegalArgumentException) {
-                // Unsupported service type on this Android build.
+                // Service type is unsupported on this Android/TV combination.
             } finally {
-                runCatching { nsd.stopServiceDiscovery(listener) }
-                discoveryStopped.await(700, TimeUnit.MILLISECONDS)
-                if (resolving.get()) resolutionFinished.await(1200, TimeUnit.MILLISECONDS)
-                // Do not start another resolve until this one has completed or timed out.
-                if (resolving.get()) Thread.sleep(150)
+                if (started) {
+                    runCatching { nsd.stopServiceDiscovery(listener) }
+                    stopped.await(500, TimeUnit.MILLISECONDS)
+                }
+            }
+
+            val seen = HashSet<String>()
+            while (true) {
+                val service = pending.poll() ?: break
+                val identity = service.serviceName + "|" + service.serviceType
+                if (!seen.add(identity)) continue
+
+                val resolved = CountDownLatch(1)
+                try {
+                    nsd.resolveService(service, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                            resolved.countDown()
+                        }
+
+                        override fun onServiceResolved(info: NsdServiceInfo) {
+                            try {
+                                val host = info.host?.hostAddress
+                                if (!host.isNullOrBlank()) {
+                                    val brand = when {
+                                        type.contains("webos") -> "LG"
+                                        type.contains("samsung") -> "Samsung"
+                                        type.contains("googlecast") -> "Google Cast"
+                                        type.contains("androidtvremote2") -> "Google TV"
+                                        type.contains("airplay") -> "AirPlay receiver"
+                                        else -> "Unknown"
+                                    }
+                                    val port = when (brand) {
+                                        "Samsung" -> 8001
+                                        "LG" -> 3000
+                                        "Google TV" -> 6466
+                                        else -> info.port
+                                    }
+                                    synchronized(found) {
+                                        found["$host:$brand"] = TvDevice(
+                                            info.serviceName, host, port, brand,
+                                            isTv = brand in setOf("Samsung", "LG", "Google TV", "AirPlay receiver")
+                                        )
+                                    }
+                                }
+                            } finally {
+                                resolved.countDown()
+                            }
+                        }
+                    })
+                    resolved.await(1200, TimeUnit.MILLISECONDS)
+                } catch (_: IllegalArgumentException) {
+                    // Android rejected this resolve request; continue with the next advertisement.
+                } catch (_: SecurityException) {
+                    // Local network access is unavailable; continue with other discovery sources.
+                }
             }
         }
     }
