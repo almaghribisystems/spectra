@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLException
@@ -158,6 +159,10 @@ class AndroidTvRemoteV2Client(
     private var sessionGen = 0
 
     override suspend fun connect(host: String) {
+        if (!isPrivateNumericHost(host)) {
+            _status.value = ConnectionStatus.Error("For security, SPECTRA only connects to private local-network IP addresses.")
+            return
+        }
         activeHost = host
         disconnect()
         wantVoice = false
@@ -168,6 +173,10 @@ class AndroidTvRemoteV2Client(
     }
 
     fun forcePair(host: String) {
+        if (!isPrivateNumericHost(host)) {
+            _status.value = ConnectionStatus.Error("Use the TV's numeric private-network IP address.")
+            return
+        }
         KeyManagerHelper.setHostPaired(context, host, false)
         activeHost = host
         disconnect()
@@ -177,6 +186,11 @@ class AndroidTvRemoteV2Client(
     }
 
     /** [quiet] keeps the current status while reopening a live session; failures still show. */
+    private fun isPrivateNumericHost(host: String): Boolean = runCatching {
+        if (!host.matches(Regex("^[0-9a-fA-F:.]+$"))) return false
+        val address = InetAddress.getByName(host)
+        address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress
+    }.getOrDefault(false)
     private suspend fun connectInternal(host: String, quiet: Boolean = false) {
         val gen = sessionGen
         if (!quiet) _status.value = ConnectionStatus.Connecting("Connecting to $host:$DEFAULT_REMOTE_PORT...")
@@ -195,6 +209,7 @@ class AndroidTvRemoteV2Client(
             val certs = socket.session.peerCertificates
             if (certs.isNotEmpty() && certs[0] is X509Certificate) {
                 val cert = certs[0] as X509Certificate
+                if (KeyManagerHelper.isHostPaired(context, host)) KeyManagerHelper.verifyHostCertificate(context, host, cert)
                 val cn = cert.subjectX500Principal.name
                 val parts = cn.split("/")
                 if (parts.size > 2) {
@@ -375,6 +390,7 @@ class AndroidTvRemoteV2Client(
             }
 
             Log.i(TAG, "Pairing verified successfully!")
+            KeyManagerHelper.pinHostCertificate(context, activeHost, serverCert)
             KeyManagerHelper.setHostPaired(context, activeHost, true)
             closePairingSocket()
 
