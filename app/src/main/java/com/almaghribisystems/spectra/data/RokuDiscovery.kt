@@ -56,7 +56,8 @@ class RokuDiscovery(private val context: Context) {
                             fingerprint.contains("roku") -> "Roku"
                             fingerprint.contains("samsung") || manufacturer.contains("samsung", true) -> "Samsung"
                             fingerprint.contains("webos") || fingerprint.contains("lg electronics") || manufacturer.contains("lg", true) -> "LG"
-                            fingerprint.contains("android") || fingerprint.contains("google") || fingerprint.contains("chromecast") -> "Google TV"
+                            fingerprint.contains("chromecast") || fingerprint.contains("google cast") -> "Google Cast"
+                            fingerprint.contains("android tv") || fingerprint.contains("androidtvremote2") -> "Google TV"
                             fingerprint.contains("amazon") || fingerprint.contains("fire tv") -> "Fire TV"
                             else -> "Unknown"
                         }
@@ -99,7 +100,8 @@ class RokuDiscovery(private val context: Context) {
                                 val brand = when {
                                     info.serviceType.contains("webos") -> "LG"
                                     info.serviceType.contains("samsung") -> "Samsung"
-                                    info.serviceType.contains("googlecast") || info.serviceType.contains("androidtv") -> "Google TV"
+                                    info.serviceType.contains("googlecast") -> "Google Cast"
+                                    info.serviceType.contains("androidtv") -> "Google TV"
                                     info.serviceType.contains("airplay") -> "AirPlay receiver"
                                     else -> "Unknown"
                                 }
