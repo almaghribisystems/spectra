@@ -607,12 +607,12 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
                             Text(device.model ?: device.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                             Text("\${device.brand}  ·  \${device.host}", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary, maxLines = 1)
-                            Text(if (selected?.host == device.host && selected.verified) "Paired and ready"
+                            Text(if (device.verified) "Paired · reconnect automatically"
                                 else "Found · pairing required", style = MaterialTheme.typography.labelSmall,
-                                color = if (selected?.host == device.host && selected.verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
+                                color = if (device.verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
                         }
-                        TextButton(onClick = { onConnect(device) }, enabled = !busy && !(selected?.host == device.host && selected.verified)) {
-                            Text(if (selected?.host == device.host && selected.verified) "Ready" else "Pair")
+                        TextButton(onClick = { onConnect(device) }, enabled = !busy) {
+                            Text(if (device.verified) "Open" else "Pair")
                         }
                     }
                 }
