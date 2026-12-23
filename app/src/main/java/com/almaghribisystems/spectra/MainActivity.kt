@@ -271,7 +271,7 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
             Spacer(Modifier.width(8.dp)); Text("Find nearby TVs")
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("TV IP address") },
+        OutlinedTextField(value = manualIp, onValueChange = onIp, label = { Text("Roku IP address · manual fallback") },
             placeholder = { Text("192.168.1.100") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedButton(onClick = onManual, enabled = !busy && manualIp.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
             Text("Connect by IP")
@@ -280,7 +280,7 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
         devices.forEach { device ->
             ListItem(
                 headlineContent = { Text(device.model ?: device.name) },
-                supportingContent = { Text("${device.host} · ${if (device.verified) "Verified" else "Not verified"}") },
+                supportingContent = { Text("${device.brand} · ${device.host} · ${if (device.verified) "Verified" else "Discovered, not paired"}") },
                 leadingContent = { Icon(Icons.Rounded.Tv, null, tint = MaterialTheme.colorScheme.primary) },
                 trailingContent = { TextButton(onClick = { onConnect(device) }) { Text(if (selected?.host == device.host) "Connected" else "Connect") } }
             )
@@ -331,9 +331,9 @@ private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
             title = { Text(if (page == "privacy") "Privacy notice" else "Terms of use") },
             text = {
                 Text(if (page == "privacy") {
-                    "SPECTRA does not require an account. In this development build, device discovery and remote commands operate over your local Wi-Fi network. The app stores your selected appearance and last Roku IP address on this device using Android app preferences. It does not upload that information to an SPECTRA server. You can clear it by clearing app storage or uninstalling the app. Network traffic to TVs is sent directly over your local network. Device availability and external-control settings are controlled by the TV manufacturer."
+                    "SPECTRA does not require an account. Device discovery and commands operate over your local Wi-Fi network after permission is granted. The app stores appearance preferences and, when used, the last connected Roku address on this device. It does not upload that information to an SPECTRA server. Clear local data by clearing app storage or uninstalling the app. Device availability and external-control settings are controlled by each manufacturer."
                 } else {
-                    "SPECTRA is provided for controlling compatible devices on networks you own or are authorised to use. Features depend on TV model, firmware, network configuration and manufacturer permissions. This build currently implements Roku ECP only; other TV brands, media casting and screen mirroring are not supported. No universal compatibility is promised. Use the app in accordance with your device manufacturer's terms and applicable law."
+                    "SPECTRA is provided for controlling compatible devices on networks you own or are authorised to use. Features depend on TV model, firmware, network configuration and manufacturer permissions. This build currently implements Roku ECP control. Other brands may be discovered but their control adapters, casting and screen mirroring are not yet implemented. No universal compatibility is promised. Use the app in accordance with your device manufacturer's terms and applicable law."
                 })
             }
         )
