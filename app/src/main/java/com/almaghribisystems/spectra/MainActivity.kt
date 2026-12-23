@@ -65,7 +65,7 @@ private fun loadPairedDevices(preferences: android.content.SharedPreferences): L
                 port = item.optInt("port", 0),
                 brand = brand,
                 model = item.optString("model").takeIf { it.isNotBlank() },
-                verified = true,
+                verified = item.optBoolean("verified", true),
                 isTv = item.optBoolean("isTv", true)
             ))
         }
@@ -74,14 +74,15 @@ private fun loadPairedDevices(preferences: android.content.SharedPreferences): L
 
 private fun savePairedDevices(preferences: android.content.SharedPreferences, devices: List<TvDevice>) {
     val array = org.json.JSONArray()
-    devices.filter { it.verified }.distinctBy { "${it.brand}:${it.host}" }.forEach { device ->
+    devices.distinctBy { "${it.brand}:${it.host}" }.forEach { device ->
         array.put(org.json.JSONObject()
             .put("name", device.name)
             .put("host", device.host)
             .put("port", device.port)
             .put("brand", device.brand)
             .put("model", device.model ?: "")
-            .put("isTv", device.isTv))
+            .put("isTv", device.isTv)
+            .put("verified", device.verified))
     }
     preferences.edit().putString("paired_devices", array.toString()).apply()
 }
@@ -236,7 +237,7 @@ private fun SpectraApp() {
                                 scope.launch {
                                     runCatching { discovery.scan() }
                                         .onSuccess {
-                                            devices = (devices.filter { saved -> saved.verified } + it).distinctBy { found -> "${found.brand}:${found.host}" }
+                                            devices = (devices + it).distinctBy { found -> "${found.brand}:${found.host}" }
                                             status = if (it.isEmpty()) "No new devices found. Previously paired TVs remain saved." else "${it.size} network device(s) found. Select a supported TV to continue."
                                         }
                                         .onFailure { status = it.message ?: "Discovery failed." }
@@ -273,14 +274,24 @@ private fun SpectraApp() {
                                             page = Page.Remote
                                             googleTvClient.connect(host)
                                         }
-                                        "Samsung", "LG" -> vendorClient.connect(TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, isTv = true))
-                                            .onSuccess {
-                                                val device = TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, verified = true, isTv = true)
-                                                devices = (devices.filterNot { it.host == host } + device)
-                                                selected = device
-                                                status = "Pairing request sent to $brand. Approve SPECTRA on the television to continue…"
+                                        "Samsung", "LG" -> {
+                                            val candidate = TvDevice("$brand at $host", host,
+                                                if (brand == "Samsung") 8001 else 3000, brand, verified = false, isTv = true)
+                                            // Keep manually entered TVs in the local device list even if the
+                                            // owner has not approved the first pairing request yet.
+                                            devices = (devices.filterNot { it.host == host && it.brand == brand } + candidate)
+                                            vendorClient.connect(candidate).onSuccess {
+                                                val paired = candidate.copy(verified = true)
+                                                devices = devices.filterNot { it.host == host && it.brand == brand } + paired
+                                                selected = paired
+                                                status = "Paired · ${paired.name}"
                                                 page = Page.Remote
-                                            }.onFailure { status = it.message ?: "$brand pairing failed." }
+                                            }.onFailure {
+                                                selected = candidate
+                                                status = it.message ?: "$brand pairing failed. The TV remains saved; tap Pair to retry."
+                                                page = Page.Remote
+                                            }
+                                        }
                                     }
                                     busy = false
                                 }
