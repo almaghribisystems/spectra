@@ -76,10 +76,12 @@ class VendorTvClient(private val context: Context) {
     @Volatile private var samsungSocket: WebSocket? = null
     @Volatile private var lgSocket: WebSocket? = null
     @Volatile private var lgRegistered = false
+    @Volatile private var pairedDevice: TvDevice? = null
 
     suspend fun connect(device: TvDevice): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             requireLocal(device.host)
+            pairedDevice = device
             when (device.brand) {
                 "Samsung" -> connectSamsung(device.host, device.port.takeIf { it > 0 } ?: 8001)
                 "LG" -> connectLg(device.host, device.port.takeIf { it > 0 } ?: 3000)
@@ -90,6 +92,14 @@ class VendorTvClient(private val context: Context) {
 
     suspend fun keypress(brand: String, key: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val saved = pairedDevice?.takeIf { it.brand == brand }
+                ?: error("Select the paired $brand TV again from Devices.")
+            val needsReconnect = when (brand) {
+                "Samsung" -> samsungSocket == null
+                "LG" -> lgSocket == null || !lgRegistered
+                else -> false
+            }
+            if (needsReconnect) connect(saved).getOrThrow()
             when (brand) {
                 "Samsung" -> {
                     val socket = samsungSocket ?: error("Pair with the Samsung TV first.")
@@ -101,7 +111,11 @@ class VendorTvClient(private val context: Context) {
                             .put("DataOfCmd", remoteKey)
                             .put("Option", "false")
                             .put("TypeOfRemote", "SendRemoteKey"))
-                    check(socket.send(message.toString())) { "Samsung TV connection was closed." }
+                    if (!socket.send(message.toString())) {
+                        samsungSocket = null
+                        connect(saved).getOrThrow()
+                        check(samsungSocket?.send(message.toString()) == true) { "Samsung TV did not accept the command after reconnecting." }
+                    }
                 }
                 "LG" -> {
                     val socket = lgSocket ?: error("Pair with the LG TV first.")
@@ -112,7 +126,12 @@ class VendorTvClient(private val context: Context) {
                         .put("id", "spectra-${System.nanoTime()}")
                         .put("uri", "ssap://com.webos.service.networkinput/sendSpecialKey")
                         .put("payload", JSONObject().put("key", remoteKey))
-                    check(socket.send(message.toString())) { "LG TV connection was closed." }
+                    if (!socket.send(message.toString())) {
+                        lgSocket = null
+                        lgRegistered = false
+                        connect(saved).getOrThrow()
+                        check(lgSocket?.send(message.toString()) == true) { "LG TV did not accept the command after reconnecting." }
+                    }
                 }
                 else -> error("Unsupported TV brand.")
             }
