@@ -31,7 +31,7 @@ class RokuClient {
 
     suspend fun keypress(device: TvDevice, key: String): Result<Unit> = withContext(Dispatchers.IO) {
         val allowed = setOf("Home", "Back", "Up", "Down", "Left", "Right", "Select", "Enter",
-            "Play", "Pause", "Rev", "Fwd", "Info", "InstantReplay", "VolumeUp", "VolumeDown", "VolumeMute")
+            "Play", "Pause", "Rev", "Fwd", "Info", "InstantReplay", "VolumeUp", "VolumeDown", "VolumeMute", "ChannelUp", "ChannelDown", "PowerOff", "InputTuner", "InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4", "InputAV1")
         if (key !in allowed) return@withContext Result.failure(IllegalArgumentException("Unsupported Roku command."))
         runCatching {
             check(device.verified) { "Connect and verify the Roku TV first." }
