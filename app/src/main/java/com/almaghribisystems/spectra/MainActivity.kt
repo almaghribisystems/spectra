@@ -306,6 +306,32 @@ private fun RemoteButton(label: String, key: String, client: RokuClient, fireCli
     }
 }
 
+private fun googleRemoteKey(key: String): RemoteKey? = when (key) {
+    "Up" -> RemoteKey.DPAD_UP
+    "Down" -> RemoteKey.DPAD_DOWN
+    "Left" -> RemoteKey.DPAD_LEFT
+    "Right" -> RemoteKey.DPAD_RIGHT
+    "Select" -> RemoteKey.DPAD_CENTER
+    "Enter" -> RemoteKey.ENTER
+    "Home" -> RemoteKey.HOME
+    "Back" -> RemoteKey.BACK
+    "Info" -> RemoteKey.INFO
+    "Play", "Pause" -> RemoteKey.MEDIA_PLAY_PAUSE
+    "Rev" -> RemoteKey.MEDIA_REWIND
+    "Fwd" -> RemoteKey.MEDIA_FAST_FORWARD
+    "VolumeUp" -> RemoteKey.VOLUME_UP
+    "VolumeDown" -> RemoteKey.VOLUME_DOWN
+    "VolumeMute" -> RemoteKey.VOLUME_MUTE
+    "ChannelUp" -> RemoteKey.CHANNEL_UP
+    "ChannelDown" -> RemoteKey.CHANNEL_DOWN
+    "PowerOff" -> RemoteKey.POWER
+    "Search" -> RemoteKey.SEARCH
+    "InputTuner", "InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4" -> RemoteKey.TV_INPUT
+    else -> key.removePrefix("Lit_").toIntOrNull()?.let { digit ->
+        listOf(RemoteKey.DIGIT_0, RemoteKey.DIGIT_1, RemoteKey.DIGIT_2, RemoteKey.DIGIT_3, RemoteKey.DIGIT_4,
+            RemoteKey.DIGIT_5, RemoteKey.DIGIT_6, RemoteKey.DIGIT_7, RemoteKey.DIGIT_8, RemoteKey.DIGIT_9).getOrNull(digit)
+    }
+}
 private fun send(client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient, googleTvClient: AndroidTvRemoteV2Client, device: TvDevice, key: String,
                  scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
     scope.launch {
@@ -314,6 +340,11 @@ private fun send(client: RokuClient, fireClient: FireTvClient, vendorClient: Ven
                 .onFailure { setStatus(it.message ?: "Fire TV command failed.") }
             "Samsung", "LG" -> vendorClient.keypress(device.brand, key).onSuccess { setStatus("Sent $key") }
                 .onFailure { setStatus(it.message ?: "${device.brand} command failed.") }
+            "Google TV" -> {
+                val mapped = googleRemoteKey(key)
+                if (mapped == null) setStatus("This key is not supported by the Google TV remote protocol.")
+                else { googleTvClient.sendKey(mapped); setStatus("Sent $key") }
+            }
             else -> client.keypress(device, key).onSuccess { setStatus("Sent $key") }
                 .onFailure { setStatus(it.message ?: "Command failed.") }
         }
