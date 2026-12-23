@@ -35,6 +35,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.8.9")
+    implementation("com.google.android.gms:play-services-cast-framework:22.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // ADB transport for Fire TV devices where the user explicitly enables and authorizes network debugging.
     implementation("dev.mobile:dadb:1.2.10")
