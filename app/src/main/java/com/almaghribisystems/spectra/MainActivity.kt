@@ -649,15 +649,27 @@ private fun ScreenSharePage() {
         }
     }
 
+    val centeredText = Modifier.fillMaxWidth()
+    val centerTextAlign = androidx.compose.ui.text.style.TextAlign.Center
+
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Text("Screen sharing", style = MaterialTheme.typography.headlineLarge)
+        Text(
+            "Screen sharing",
+            modifier = centeredText,
+            style = MaterialTheme.typography.headlineLarge,
+            textAlign = centerTextAlign
+        )
         Text(
             "Connect your phone and television using a display protocol both devices support.",
-            color = MaterialTheme.colorScheme.secondary
+            modifier = centeredText,
+            color = MaterialTheme.colorScheme.secondary,
+            textAlign = centerTextAlign
         )
 
         Surface(
@@ -666,35 +678,58 @@ private fun ScreenSharePage() {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                Modifier.padding(22.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Rounded.CastConnected, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(38.dp))
-                Text("Phone → TV", style = MaterialTheme.typography.titleLarge)
+                Icon(
+                    Icons.Rounded.CastConnected,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(38.dp)
+                )
+                Text(
+                    "Phone → TV",
+                    modifier = centeredText,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = centerTextAlign
+                )
                 Text(
                     "Mirror your phone display to a compatible TV. On your Galaxy, use Samsung Smart View from Quick Settings; other Android devices may use Cast or Wireless display.",
+                    modifier = centeredText,
                     color = MaterialTheme.colorScheme.secondary,
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = centerTextAlign
                 )
                 Button(
                     onClick = { openSystemSharingControls("System display controls opened. Choose your TV and approve the request on its screen.") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Icon(Icons.Rounded.ScreenShare, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Start screen sharing")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.ScreenShare, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Start screen sharing")
+                    }
                 }
                 OutlinedButton(
                     onClick = { openSystemSharingControls("System sharing controls opened. Select the connected TV and tap Disconnect. On Samsung, open Quick Settings → Smart View → Disconnect.") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Icon(Icons.Rounded.StopCircle, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Disconnect screen sharing")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.StopCircle, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Disconnect screen sharing")
+                    }
                 }
             }
         }
@@ -705,26 +740,45 @@ private fun ScreenSharePage() {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                Modifier.padding(22.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Rounded.Tv, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
-                Text("TV → phone", style = MaterialTheme.typography.titleLarge)
+                Icon(
+                    Icons.Rounded.Tv,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp)
+                )
+                Text(
+                    "TV → phone",
+                    modifier = centeredText,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = centerTextAlign
+                )
                 Text(
                     "Live viewing of the TV's screen on your phone requires a screen-streaming receiver or capture service running on the television. Ordinary Samsung, LG, Roku and Fire TV remote protocols do not provide the TV's live picture. SPECTRA will not pretend a remote connection is a video feed.",
+                    modifier = centeredText,
                     color = MaterialTheme.colorScheme.secondary,
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = centerTextAlign
                 )
                 Text(
                     "This feature needs a compatible TV-side receiver. It is not available as a universal function for the currently supported TV adapters.",
+                    modifier = centeredText,
                     color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = centerTextAlign
                 )
             }
         }
-        Text(status, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+        Text(
+            status,
+            modifier = centeredText,
+            color = MaterialTheme.colorScheme.secondary,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = centerTextAlign
+        )
     }
 }
 
