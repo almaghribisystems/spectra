@@ -5,6 +5,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.Crossfade
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -93,7 +94,8 @@ private fun SpectraApp() {
                         Icon(Icons.Rounded.Wifi, contentDescription = "Local network", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                when (page) {
+                Crossfade(targetState = page, label = "spectra-page-transition") { activePage ->
+                when (activePage) {
                     Page.Remote -> RemotePage(selected, status, busy, client, scope) { status = it }
                     Page.Devices -> DevicesPage(devices, selected, manualIp, busy,
                         onIp = { manualIp = it },
@@ -150,6 +152,7 @@ private fun SpectraApp() {
                         light = it
                         preferences.edit().putBoolean("light_theme", it).apply()
                     }
+                }
                 }
             }
         }
