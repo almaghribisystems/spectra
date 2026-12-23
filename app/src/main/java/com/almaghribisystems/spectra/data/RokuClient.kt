@@ -24,7 +24,9 @@ class RokuClient {
                 }
                 val model = Regex("<model-name>(.*?)</model-name>", RegexOption.IGNORE_CASE)
                     .find(body)?.groupValues?.getOrNull(1)
-                device.copy(model = model, verified = true)
+                val isTv = Regex("<is-tv>(.*?)</is-tv>", RegexOption.IGNORE_CASE)
+                    .find(body)?.groupValues?.getOrNull(1)?.equals("true", ignoreCase = true) == true
+                device.copy(model = model, verified = true, isTv = isTv)
             }
         }
     }
