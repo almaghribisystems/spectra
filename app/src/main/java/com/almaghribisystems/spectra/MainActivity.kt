@@ -281,6 +281,7 @@ private fun CastPage() {
 
 @Composable
 private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
+    var legalPage by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("Settings", fontSize = 27.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(16.dp))
@@ -291,6 +292,26 @@ private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
         HorizontalDivider()
         ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version 1.0.0 (development)") })
         HorizontalDivider()
-        Text("Compatibility is capability-based. This development build currently implements Roku ECP only.", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp))
+        ListItem(headlineContent = { Text("Privacy notice") }, supportingContent = { Text("How local network access and saved settings are handled.") }, trailingContent = { TextButton(onClick = { legalPage = "privacy" }) { Text("Read") } })
+        HorizontalDivider()
+        ListItem(headlineContent = { Text("Terms of use") }, supportingContent = { Text("Compatibility, permissions and responsible use.") }, trailingContent = { TextButton(onClick = { legalPage = "terms" }) { Text("Read") } })
+        HorizontalDivider()
+        ListItem(headlineContent = { Text("Support") }, supportingContent = { Text("Contact almogulbisystems@gmail.com") })
+        HorizontalDivider()
+        Text("Compatibility is capability-based. This development build currently implements Roku ECP only. No other brand or casting feature is represented as supported.", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp))
+    }
+    legalPage?.let { page ->
+        AlertDialog(
+            onDismissRequest = { legalPage = null },
+            confirmButton = { TextButton(onClick = { legalPage = null }) { Text("Close") } },
+            title = { Text(if (page == "privacy") "Privacy notice" else "Terms of use") },
+            text = {
+                Text(if (page == "privacy") {
+                    "SPECTRA does not require an account. In this development build, device discovery and remote commands operate over your local Wi-Fi network. The app stores your selected appearance and last Roku IP address on this device using Android app preferences. It does not upload that information to an SPECTRA server. You can clear it by clearing app storage or uninstalling the app. Network traffic to TVs is sent directly over your local network. Device availability and external-control settings are controlled by the TV manufacturer."
+                } else {
+                    "SPECTRA is provided for controlling compatible devices on networks you own or are authorised to use. Features depend on TV model, firmware, network configuration and manufacturer permissions. This build currently implements Roku ECP only; other TV brands, media casting and screen mirroring are not supported. No universal compatibility is promised. Use the app in accordance with your device manufacturer's terms and applicable law."
+                })
+            }
+        )
     }
 }
