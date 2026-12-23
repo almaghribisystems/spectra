@@ -10,7 +10,6 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,7 +23,7 @@ import org.json.JSONObject
 /**
  * Session-scoped local-network adapters for Samsung Tizen and LG webOS.
  * Pairing is always initiated by the user and must be approved on the TV.
- * No TV credentials or pairing tokens are persisted by this class.
+ * Pairing tokens are stored in app-private preferences; TLS certificate fingerprints are pinned per TV.
  */
 class VendorTvClient(private val context: Context) {
     private val trustManager = object : X509TrustManager {
@@ -48,7 +47,7 @@ class VendorTvClient(private val context: Context) {
     private fun fingerprint(response: Response): String? {
         val cert = response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate ?: return null
         return MessageDigest.getInstance("SHA-256").digest(cert.encoded)
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private fun verifyOrRememberPending(brand: String, host: String, response: Response): String? {
