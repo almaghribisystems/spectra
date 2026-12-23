@@ -38,9 +38,14 @@ private enum class Page { Remote, Devices, Cast, Settings }
 @Composable
 private fun SpectraApp() {
     val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("spectra_local", android.content.Context.MODE_PRIVATE) }
     var page by remember { mutableStateOf(Page.Remote) }
-    var light by remember { mutableStateOf(false) }
-    var devices by remember { mutableStateOf(emptyList<TvDevice>()) }
+    var light by remember { mutableStateOf(preferences.getBoolean("light_theme", false)) }
+    var devices by remember {
+        mutableStateOf(preferences.getString("last_roku_ip", null)?.let {
+            listOf(TvDevice("Saved Roku", it))
+        } ?: emptyList())
+    }
     var selected by remember { mutableStateOf<TvDevice?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Discover a Roku TV on your Wi-Fi network to begin.") }
@@ -101,7 +106,10 @@ private fun SpectraApp() {
                                     val result = client.verify(TvDevice("Roku at $host", host))
                                     result.onSuccess { verified ->
                                         devices = (devices.filterNot { it.host == host } + verified)
+                                        selected = verified
+                                        preferences.edit().putString("last_roku_ip", host).apply()
                                         status = "Connected to ${verified.name}."
+                                        page = Page.Remote
                                     }.onFailure { status = it.message ?: "Could not verify this Roku." }
                                     busy = false
                                 }
@@ -111,13 +119,19 @@ private fun SpectraApp() {
                             busy = true
                             scope.launch {
                                 client.verify(device).onSuccess { verified ->
-                                    selected = verified; status = "Connected · ${verified.model ?: verified.name}"; page = Page.Remote
+                                    selected = verified
+                                    preferences.edit().putString("last_roku_ip", verified.host).apply()
+                                    status = "Connected · ${verified.model ?: verified.name}"
+                                    page = Page.Remote
                                 }.onFailure { status = it.message ?: "Connection failed." }
                                 busy = false
                             }
                         }, status = status)
                     Page.Cast -> CastPage()
-                    Page.Settings -> SettingsPage(light) { light = it }
+                    Page.Settings -> SettingsPage(light) {
+                        light = it
+                        preferences.edit().putBoolean("light_theme", it).apply()
+                    }
                 }
             }
         }
