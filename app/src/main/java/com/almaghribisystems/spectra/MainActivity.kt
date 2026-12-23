@@ -176,6 +176,11 @@ private fun SpectraApp() {
                                         status = "Fire TV connected. Approve SPECTRA's ADB key on the TV if prompted."
                                         page = Page.Remote
                                     }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
+                                } else if (device.brand == "Google TV") {
+                                    selected = device
+                                    page = Page.Remote
+                                    googleTvClient.connect(device.host)
+                                    status = "Connecting to Google TV. Pairing may request a code from the television."
                                 } else if (device.brand == "Samsung" || device.brand == "LG") {
                                     vendorClient.connect(device).onSuccess {
                                         selected = device.copy(verified = true)
