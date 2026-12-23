@@ -203,7 +203,7 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
         Text("Find a TV on your local network.", color = MaterialTheme.colorScheme.secondary)
         Spacer(Modifier.height(18.dp))
         Button(onClick = onScan, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.WifiFind, null)
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.Search, null)
             Spacer(Modifier.width(8.dp)); Text("Scan for Roku TVs")
         }
         Spacer(Modifier.height(12.dp))
