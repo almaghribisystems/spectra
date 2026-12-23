@@ -314,11 +314,18 @@ private fun SpectraApp() {
                                     googleTvClient.connect(device.host)
                                     status = "Connecting to Google TV. Pairing may request a code from the television."
                                 } else if (device.brand == "Samsung" || device.brand == "LG") {
+                                    // Open the remote immediately for a saved TV, even if it is asleep.
+                                    // Pairing credentials remain saved and the adapter reconnects on the next keypress.
+                                    selected = device
+                                    page = Page.Remote
                                     vendorClient.connect(device).onSuccess {
                                         selected = device.copy(verified = true)
-                                        status = "Pairing request sent to ${device.brand}. Approve SPECTRA on the television to continue…"
-                                        page = Page.Remote
-                                    }.onFailure { status = it.message ?: "${device.brand} pairing failed." }
+                                        status = if (device.verified) "Reconnected · ${device.name}"
+                                            else "Pairing request sent to ${device.brand}. Approve SPECTRA on the television to continue…"
+                                    }.onFailure {
+                                        status = if (device.verified) "TV unavailable right now. Your pairing is still saved; SPECTRA will reconnect when it is reachable."
+                                            else (it.message ?: "${device.brand} pairing failed.")
+                                    }
                                 } else if (device.brand != "Roku") {
                                     status = "${device.brand} detected. This TV protocol is not supported yet."
                                 } else {
