@@ -174,10 +174,14 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                         RemoteButton("⋯", "Info", client, device, scope, setStatus)
                     }
                     Spacer(Modifier.height(18.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteButton("−", "VolumeDown", client, device, scope, setStatus)
-                        RemoteButton("◖", "VolumeMute", client, device, scope, setStatus)
-                        RemoteButton("+", "VolumeUp", client, device, scope, setStatus)
+                    if (device.isTv) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            RemoteButton("−", "VolumeDown", client, device, scope, setStatus)
+                            RemoteButton("◖", "VolumeMute", client, device, scope, setStatus)
+                            RemoteButton("+", "VolumeUp", client, device, scope, setStatus)
+                        }
+                    } else {
+                        Text("Volume, channel and input controls are available only on Roku TVs.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -185,17 +189,19 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                         RemoteButton("▶", "Play", client, device, scope, setStatus)
                         RemoteButton("⏭", "Fwd", client, device, scope, setStatus)
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text("CHANNEL", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteButton("CH −", "ChannelDown", client, device, scope, setStatus)
-                        RemoteButton("CH +", "ChannelUp", client, device, scope, setStatus)
-                    }
-                    Text("INPUT", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteButton("TV", "InputTuner", client, device, scope, setStatus)
-                        RemoteButton("HDMI 1", "InputHDMI1", client, device, scope, setStatus)
-                        RemoteButton("HDMI 2", "InputHDMI2", client, device, scope, setStatus)
+                    if (device.isTv) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("CHANNEL", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            RemoteButton("CH −", "ChannelDown", client, device, scope, setStatus)
+                            RemoteButton("CH +", "ChannelUp", client, device, scope, setStatus)
+                        }
+                        Text("INPUT", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            RemoteButton("TV", "InputTuner", client, device, scope, setStatus)
+                            RemoteButton("HDMI 1", "InputHDMI1", client, device, scope, setStatus)
+                            RemoteButton("HDMI 2", "InputHDMI2", client, device, scope, setStatus)
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     Text("NUMBER PAD", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
