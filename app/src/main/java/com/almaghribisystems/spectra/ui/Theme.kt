@@ -5,6 +5,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -53,7 +55,11 @@ private val SpectraType = Typography(
 fun SpectraTheme(light: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (light) Day else Night,
-        typography = SpectraType,
-        content = content
-    )
+        typography = SpectraType
+    ) {
+        // Ensure even Text calls with only size/colour inherit the SPECTRA font.
+        CompositionLocalProvider(LocalTextStyle provides SpectraType.bodyLarge) {
+            content()
+        }
+    }
 }
