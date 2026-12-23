@@ -27,8 +27,9 @@ class FireTvClient(context: Context) {
         runCatching {
             requireLocalHost(host)
             disconnect()
-            connection = Dadb.create(host, 5555, keyPair,
-                connectTimeout = 10_000, socketTimeout = 60_000)
+            Dadb.create(host, 5555, keyPair,
+                connectTimeout = 10_000, socketTimeout = 60_000).also { connection = it }
+            Unit
         }
     }
 
@@ -37,6 +38,7 @@ class FireTvClient(context: Context) {
             val code = keyCodes[key] ?: error("Unsupported Fire TV command.")
             val adb = connection ?: error("Connect and approve SPECTRA on the Fire TV first.")
             adb.shell("input keyevent $code")
+            Unit
         }
     }
 
