@@ -197,6 +197,16 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                         RemoteButton("HDMI 1", "InputHDMI1", client, device, scope, setStatus)
                         RemoteButton("HDMI 2", "InputHDMI2", client, device, scope, setStatus)
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text("NUMBER PAD", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
+                    listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0)).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            row.forEach { digit ->
+                                RemoteButton(digit.toString(), "Lit_$digit", client, device, scope, setStatus)
+                            }
+                        }
+                    }
+                    RemoteButton("⌕", "Search", client, device, scope, setStatus)
                 }
             }
         }
