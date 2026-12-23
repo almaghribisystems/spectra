@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Page { Remote, Devices, Cast, Settings }
+private enum class Page { Remote, Devices, ScreenShare, Settings }
 
 @Composable
 private fun SpectraApp() {
@@ -107,10 +107,10 @@ private fun SpectraApp() {
                             icon = { Icon(when(item) {
                                 Page.Remote -> Icons.Rounded.Gamepad
                                 Page.Devices -> Icons.Rounded.Tv
-                                Page.Cast -> Icons.Rounded.Cast
+                                Page.ScreenShare -> Icons.Rounded.ScreenShare
                                 Page.Settings -> Icons.Rounded.Settings
                             }, contentDescription = item.name) },
-                            label = { Text(item.name) }
+                            label = { Text(when (item) { Page.ScreenShare -> "Screen share"; else -> item.name }) }
                         )
                     }
                 }
@@ -181,7 +181,7 @@ private fun SpectraApp() {
                                                 val device = TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, verified = true)
                                                 devices = (devices.filterNot { it.host == host } + device)
                                                 selected = device
-                                                status = "Connection opened. Approve SPECTRA on your $brand TV if prompted."
+                                                status = "Pairing request sent to $brand. Approve SPECTRA on the television to continue…"
                                                 page = Page.Remote
                                             }.onFailure { status = it.message ?: "$brand pairing failed." }
                                     }
@@ -200,7 +200,7 @@ private fun SpectraApp() {
                                     }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
                                 } else if (device.brand == "Google Cast") {
                                     selected = null
-                                    page = Page.Cast
+                                    page = Page.ScreenShare
                                     status = "Google Cast receiver found. Use the Cast screen to send a compatible media URL; this receiver does not expose the Android TV remote-pairing protocol."
                                 } else if (device.brand == "Google TV") {
                                     selected = device
@@ -210,7 +210,7 @@ private fun SpectraApp() {
                                 } else if (device.brand == "Samsung" || device.brand == "LG") {
                                     vendorClient.connect(device).onSuccess {
                                         selected = device.copy(verified = true)
-                                        status = "Connection opened. Approve SPECTRA on your ${device.brand} TV if prompted."
+                                        status = "Pairing request sent to ${device.brand}. Approve SPECTRA on the television to continue…"
                                         page = Page.Remote
                                     }.onFailure { status = it.message ?: "${device.brand} pairing failed." }
                                 } else if (device.brand != "Roku") {
@@ -226,7 +226,7 @@ private fun SpectraApp() {
                                 busy = false
                             }
                         }, status = status)
-                    Page.Cast -> ScreenSharePage()
+                    Page.ScreenShare -> ScreenSharePage()
                     Page.Settings -> SettingsPage(light) {
                         light = it
                         preferences.edit().putBoolean("light_theme", it).apply()
