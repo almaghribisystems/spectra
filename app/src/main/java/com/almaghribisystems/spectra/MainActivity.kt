@@ -1,8 +1,14 @@
 package com.almaghribisystems.spectra
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -49,6 +55,12 @@ private fun SpectraApp() {
     val scope = rememberCoroutineScope()
     val discovery = remember(context) { RokuDiscovery(context) }
     val client = remember { RokuClient() }
+    val nearbyPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        status = if (granted) "Nearby-device access granted. Tap Find nearby TVs to scan." else
+            "Nearby-device permission is required to discover TVs on your Wi-Fi."
+    }
 
     SpectraTheme(light) {
         Scaffold(
@@ -86,12 +98,18 @@ private fun SpectraApp() {
                     Page.Devices -> DevicesPage(devices, selected, manualIp, busy,
                         onIp = { manualIp = it },
                         onScan = {
-                            busy = true; status = "Searching local network…"
-                            scope.launch {
-                                runCatching { discovery.scan() }
-                                    .onSuccess { devices = it; status = if (it.isEmpty()) "No discoverable devices found. Check Wi-Fi and ensure device discovery is enabled on your TV." else "${it.size} network device(s) found. Select a supported TV to continue." }
-                                    .onFailure { status = it.message ?: "Discovery failed." }
-                                busy = false
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                nearbyPermissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
+                            } else {
+                                busy = true; status = "Searching your local network…"
+                                scope.launch {
+                                    runCatching { discovery.scan() }
+                                        .onSuccess { devices = it; status = if (it.isEmpty()) "No discoverable devices found. Check Wi-Fi and ensure discovery is enabled on your TV." else "${it.size} network device(s) found. Select a supported TV to continue." }
+                                        .onFailure { status = it.message ?: "Discovery failed." }
+                                    busy = false
+                                }
                             }
                         },
                         onManual = {
