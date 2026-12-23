@@ -174,14 +174,14 @@ private fun SpectraApp() {
                                             page = Page.Remote
                                         }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
                                         "Google TV" -> {
-                                            val device = TvDevice("Google TV at $host", host, 6466, brand)
+                                            val device = TvDevice("Google TV at $host", host, 6466, brand, isTv = true)
                                             devices = (devices.filterNot { it.host == host } + device)
                                             selected = device
                                             status = "Connecting to Google TV. Pairing may request a code from the television."
                                             page = Page.Remote
                                             googleTvClient.connect(host)
                                         }
-                                        "Samsung", "LG" -> vendorClient.connect(TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand))
+                                        "Samsung", "LG" -> vendorClient.connect(TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, isTv = true))
                                             .onSuccess {
                                                 val device = TvDevice("$brand at $host", host, if (brand == "Samsung") 8001 else 3000, brand, verified = true)
                                                 devices = (devices.filterNot { it.host == host } + device)
