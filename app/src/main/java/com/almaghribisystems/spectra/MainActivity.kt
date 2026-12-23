@@ -409,7 +409,9 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                     }
                     RemoteButton("↓", "Down", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                     Spacer(Modifier.height(18.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RemoteButton("Power", "PowerOff", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                         RemoteButton("⌂", "Home", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                         RemoteButton("↶", "Back", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
                         RemoteButton("⋯", "Info", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
