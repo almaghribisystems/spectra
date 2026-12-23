@@ -580,8 +580,11 @@ private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
         ListItem(headlineContent = { Text("Terms & conditions") }, supportingContent = { Text("Terms governing use of the SPECTRA application.") },
             trailingContent = { TextButton(onClick = { uriHandler.openUri("$base/terms") }) { Text("Open") } })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("Support") }, supportingContent = { Text("Help, troubleshooting and contact information.") },
+        ListItem(headlineContent = { Text("Support centre") }, supportingContent = { Text("Help, troubleshooting and device compatibility.") },
             trailingContent = { TextButton(onClick = { uriHandler.openUri("$base/support") }) { Text("Open") } })
+        HorizontalDivider()
+        ListItem(headlineContent = { Text("Email SPECTRA support") }, supportingContent = { Text("almaghribisystems@gmail.com") },
+            trailingContent = { TextButton(onClick = { uriHandler.openUri("mailto:almaghribisystems@gmail.com?subject=SPECTRA%20Support") }) { Text("Email") } })
         HorizontalDivider()
         ListItem(headlineContent = { Text("Compatibility") }, supportingContent = { Text("Supported TV platforms, features and limitations.") },
             trailingContent = { TextButton(onClick = { uriHandler.openUri("$base/compatibility") }) { Text("Open") } })
