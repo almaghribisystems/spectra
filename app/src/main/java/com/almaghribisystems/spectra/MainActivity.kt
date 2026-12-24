@@ -15,6 +15,8 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +42,8 @@ import com.almaghribisystems.spectra.data.googletv.ConnectionStatus
 import com.almaghribisystems.spectra.data.googletv.RemoteKey
 import com.almaghribisystems.spectra.ui.SpectraTheme
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -481,9 +485,39 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
 @Composable
 private fun RemoteButton(label: String, key: String, client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient, googleTvClient: AndroidTvRemoteV2Client, device: TvDevice,
                          scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
-    FilledTonalButton(onClick = { send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus) },
-        modifier = Modifier.padding(4.dp).size(if (key in setOf("Up", "Down")) 64.dp else 58.dp),
-        shape = CircleShape, contentPadding = PaddingValues(0.dp)) {
+    val repeatWhileHeld = key in setOf(
+        "Up", "Down", "Left", "Right",
+        "VolumeUp", "VolumeDown",
+        "ChannelUp", "ChannelDown",
+        "Rev", "Fwd"
+    )
+    FilledTonalButton(
+        onClick = { },
+        modifier = Modifier
+            .padding(4.dp)
+            .size(if (key in setOf("Up", "Down")) 64.dp else 58.dp)
+            .pointerInput(key, device.host, device.brand) {
+                detectTapGestures(
+                    onPress = {
+                        // Send immediately, then repeat while the finger remains down.
+                        send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus)
+                        if (repeatWhileHeld) {
+                            val repeatJob = launch {
+                                delay(400)
+                                while (isActive) {
+                                    send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus)
+                                    delay(160)
+                                }
+                            }
+                            tryAwaitRelease()
+                            repeatJob.cancel()
+                        }
+                    }
+                )
+            },
+        shape = CircleShape,
+        contentPadding = PaddingValues(0.dp)
+    ) {
         val icon = when (key) {
             "Up" -> Icons.Rounded.KeyboardArrowUp
             "Down" -> Icons.Rounded.KeyboardArrowDown
