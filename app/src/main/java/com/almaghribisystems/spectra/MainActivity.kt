@@ -392,99 +392,201 @@ private fun SpectraApp() {
 @Composable
 private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient, googleTvClient: AndroidTvRemoteV2Client,
                        scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+    var showNumberPad by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("TV REMOTE", fontSize = 10.sp, letterSpacing = 2.2.sp, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(5.dp))
         Text(device?.name ?: "No TV connected", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(if (device?.verified == true) "PAIRED DEVICE" else "CONNECT A SUPPORTED TV", fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary)
         if (device?.verified == true) {
-            Text("Pairing saved on this phone · reconnects over Wi-Fi", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+            Text("Connected · ready to control", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
+        } else if (device != null) {
+            Text("Pairing may be required", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(16.dp))
+
         if (device == null) {
             Text("Your remote is ready.", fontSize = 23.sp, fontWeight = FontWeight.Medium)
             Text("Find a television on your Wi-Fi network to begin pairing.", color = MaterialTheme.colorScheme.secondary)
         } else {
             val supportsVolume = device.isTv || device.brand in setOf("Fire TV", "Samsung", "LG", "Google TV")
             val supportsChannels = device.isTv || device.brand in setOf("Samsung", "LG", "Google TV")
-            Surface(shape = RoundedCornerShape(34.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    RemoteButton("↑", "Up", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RemoteButton("←", "Left", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        Spacer(Modifier.width(10.dp))
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(88.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                TextButton(onClick = { send(client, fireClient, vendorClient, googleTvClient, device, "Select", scope, setStatus) }) {
-                                    Text("OK", color = Color(0xFF17130B), fontWeight = FontWeight.Bold, fontSize = 19.sp)
+
+            // Familiar top row: power, home and back are separated from navigation.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RemoteButton("Power", "PowerOff", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    buttonWidth = 82.dp, buttonHeight = 50.dp, pill = true)
+                Spacer(Modifier.weight(1f))
+                RemoteButton("Home", "Home", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    buttonWidth = 76.dp, buttonHeight = 50.dp, pill = true)
+                RemoteButton("Back", "Back", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    buttonWidth = 76.dp, buttonHeight = 50.dp, pill = true)
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            // Main navigation is the largest, easiest-to-reach control.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (supportsVolume) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("VOLUME", fontSize = 9.sp, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.secondary)
+                        RemoteButton("＋", "VolumeUp", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                            buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
+                        RemoteButton("Mute", "VolumeMute", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                            buttonWidth = 58.dp, buttonHeight = 54.dp, pill = true)
+                        RemoteButton("－", "VolumeDown", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                            buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
+                    }
+                } else {
+                    Spacer(Modifier.width(58.dp))
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.size(178.dp)
+                ) {
+                    Column(
+                        Modifier.fillMaxSize().padding(9.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        RemoteButton("↑", "Up", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                            buttonWidth = 52.dp, buttonHeight = 48.dp)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RemoteButton("←", "Left", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                                buttonWidth = 48.dp, buttonHeight = 52.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(58.dp),
+                                onClick = { send(client, fireClient, vendorClient, googleTvClient, device, "Select", scope, setStatus) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("OK", color = Color(0xFF17130B), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 }
                             }
+                            RemoteButton("→", "Right", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                                buttonWidth = 48.dp, buttonHeight = 52.dp)
                         }
-                        Spacer(Modifier.width(10.dp))
-                        RemoteButton("→", "Right", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
+                        RemoteButton("↓", "Down", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                            buttonWidth = 52.dp, buttonHeight = 48.dp)
                     }
-                    RemoteButton("↓", "Down", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                    Spacer(Modifier.height(18.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        RemoteButton("Power", "PowerOff", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        RemoteButton("⌂", "Home", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        RemoteButton("↶", "Back", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        RemoteButton("⋯", "Info", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
+                }
+
+                if (supportsChannels) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("CHANNEL", fontSize = 9.sp, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.secondary)
+                        RemoteButton("CH ＋", "ChannelUp", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                            buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
+                        RemoteButton("CH －", "ChannelDown", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                            buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
                     }
-                    Spacer(Modifier.height(18.dp))
-                    if (supportsVolume) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("−", "VolumeDown", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                            RemoteButton("◖", "VolumeMute", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                            RemoteButton("+", "VolumeUp", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        }
-                    } else {
-                        Text("Volume controls are unavailable for this device.", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteButton("⏮", "Rev", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        RemoteButton("▶", "Play", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        RemoteButton("⏭", "Fwd", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                    }
-                    if (supportsChannels) {
-                        Spacer(Modifier.height(12.dp))
-                        Text("CHANNEL", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("CH −", "ChannelDown", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                            RemoteButton("CH +", "ChannelUp", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        }
-                    }
-                    if (device.isTv) {
-                        Text("INPUT", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            RemoteButton("TV", "InputTuner", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                            RemoteButton("HDMI 1", "InputHDMI1", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                            RemoteButton("HDMI 2", "InputHDMI2", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("NUMBER PAD", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.secondary)
-                    listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0)).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            row.forEach { digit ->
-                                RemoteButton(digit.toString(), "Lit_$digit", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
+                } else {
+                    Spacer(Modifier.width(58.dp))
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            // Transport controls use wide targets instead of tiny circular buttons.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                RemoteButton("Rewind", "Rev", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
+                RemoteButton("Play", "Play", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
+                RemoteButton("Forward", "Fwd", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
+            }
+
+            if (device.isTv) {
+                Spacer(Modifier.height(18.dp))
+                Text("INPUT SOURCE", fontSize = 9.sp, letterSpacing = 1.5.sp, color = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RemoteButton("TV", "InputTuner", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
+                    RemoteButton("HDMI 1", "InputHDMI1", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
+                    RemoteButton("HDMI 2", "InputHDMI2", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            TextButton(onClick = { showNumberPad = !showNumberPad }) {
+                Icon(Icons.Rounded.Dialpad, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (showNumberPad) "Hide number pad" else "Show number pad")
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (showNumberPad) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            if (showNumberPad) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0)).forEach { digitRow ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            digitRow.forEach { digit ->
+                                RemoteButton(digit.toString(), "Lit_$digit", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                                    modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
                             }
+                            if (digitRow.size == 1) Spacer(Modifier.weight(2f))
                         }
                     }
-                    RemoteButton("⌕", "Search", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus)
+                    RemoteButton("Search", "Search", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        modifier = Modifier.fillMaxWidth(), buttonHeight = 48.dp, pill = true)
                 }
             }
         }
+
         Spacer(Modifier.height(12.dp))
         Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
-private fun RemoteButton(label: String, key: String, client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient, googleTvClient: AndroidTvRemoteV2Client, device: TvDevice,
-                         scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
+private fun RemoteButton(
+    label: String,
+    key: String,
+    client: RokuClient,
+    fireClient: FireTvClient,
+    vendorClient: VendorTvClient,
+    googleTvClient: AndroidTvRemoteV2Client,
+    device: TvDevice,
+    scope: kotlinx.coroutines.CoroutineScope,
+    setStatus: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    buttonWidth: androidx.compose.ui.unit.Dp = 58.dp,
+    buttonHeight: androidx.compose.ui.unit.Dp = 58.dp,
+    pill: Boolean = false
+) {
     val repeatWhileHeld = key in setOf(
         "Up", "Down", "Left", "Right",
         "VolumeUp", "VolumeDown",
@@ -493,30 +595,30 @@ private fun RemoteButton(label: String, key: String, client: RokuClient, fireCli
     )
     FilledTonalButton(
         onClick = { },
-        modifier = Modifier
-            .padding(4.dp)
-            .size(if (key in setOf("Up", "Down")) 64.dp else 58.dp)
+        modifier = modifier
+            .padding(2.dp)
+            .then(if (modifier == Modifier) Modifier.size(buttonWidth, buttonHeight) else Modifier.height(buttonHeight))
             .pointerInput(key, device.host, device.brand) {
                 detectTapGestures(
                     onPress = {
-                        // Send immediately, then repeat while the finger remains down.
                         send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus)
-                        if (repeatWhileHeld) {
-                            val repeatJob = launch {
-                                delay(400)
-                                while (isActive) {
-                                    send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus)
-                                    delay(160)
-                                }
+                        val repeatJob = if (repeatWhileHeld) scope.launch {
+                            delay(400)
+                            while (isActive) {
+                                send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus)
+                                delay(160)
                             }
+                        } else null
+                        try {
                             tryAwaitRelease()
-                            repeatJob.cancel()
+                        } finally {
+                            repeatJob?.cancel()
                         }
                     }
                 )
             },
-        shape = CircleShape,
-        contentPadding = PaddingValues(0.dp)
+        shape = if (pill) RoundedCornerShape(17.dp) else CircleShape,
+        contentPadding = PaddingValues(horizontal = if (pill) 7.dp else 0.dp, vertical = 0.dp)
     ) {
         val icon = when (key) {
             "Up" -> Icons.Rounded.KeyboardArrowUp
@@ -538,7 +640,12 @@ private fun RemoteButton(label: String, key: String, client: RokuClient, fireCli
             "InputTuner", "InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4" -> Icons.Rounded.Tv
             else -> null
         }
-        if (icon != null) {
+        if (pill) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
+                Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        } else if (icon != null) {
             Icon(icon, contentDescription = key, modifier = Modifier.size(25.dp))
         } else {
             Text(label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
