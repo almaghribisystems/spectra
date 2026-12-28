@@ -471,11 +471,7 @@ class VendorTvClient(private val context: Context) {
     }
 
     private fun requireLocal(host: String) {
-        require(host.matches(Regex("^[0-9a-fA-F:.]+$"))) { "Use the TV numeric local IP address." }
-        val address = InetAddress.getByName(host)
-        require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) {
-            "For security, SPECTRA only connects to private local-network devices."
-        }
+        require(DeviceRegistry.isLocalHost(host)) { "Use the TV's numeric private-network IP address." }
     }
 
     private companion object {

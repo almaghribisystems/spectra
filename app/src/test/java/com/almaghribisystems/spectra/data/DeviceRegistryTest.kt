@@ -18,10 +18,19 @@ class DeviceRegistryTest {
         val updated = samsung.copy(name = "Living room TV")
         assertEquals(listOf(updated), DeviceRegistry.upsert(listOf(samsung), updated))
     }
+    @Test fun onlyAnExplicitActiveSelectionIsRestored() {
+        assertEquals(samsung, DeviceRegistry.restoreSelection(listOf(samsung), samsung.host, samsung.brand))
+        assertNull(DeviceRegistry.restoreSelection(listOf(samsung), null, null))
+        assertNull(DeviceRegistry.restoreSelection(listOf(samsung), samsung.host, "LG"))
+        assertNull(DeviceRegistry.restoreSelection(listOf(nearby), nearby.host, nearby.brand))
+    }
     @Test fun publicAddressesAndHostNamesAreRejected() {
         assertFalse(DeviceRegistry.isLocalHost("8.8.8.8"))
         assertFalse(DeviceRegistry.isLocalHost("example.com"))
         assertFalse(DeviceRegistry.isLocalHost("123"))
+        assertFalse(DeviceRegistry.isLocalHost("dead.beef"))
+        assertFalse(DeviceRegistry.isLocalHost("192.168.1.999"))
+        assertTrue(DeviceRegistry.isLocalHost("127.0.0.1"))
         assertTrue(DeviceRegistry.isLocalHost("192.168.1.20"))
         assertTrue(DeviceRegistry.isLocalHost("10.0.0.5"))
     }

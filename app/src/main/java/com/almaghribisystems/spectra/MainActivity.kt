@@ -113,10 +113,8 @@ private fun SpectraApp(lifecycle: Lifecycle) {
     var saved by remember { mutableStateOf(DeviceRegistry.savedOnly(restoredDevices)) }
     var discovered by remember { mutableStateOf(emptyList<TvDevice>()) }
     var selected by remember {
-        mutableStateOf(saved.firstOrNull {
-            it.host == preferences.getString("selected_tv_host", null) &&
-                it.brand == preferences.getString("selected_tv_brand", null)
-        })
+        mutableStateOf(DeviceRegistry.restoreSelection(saved,
+            preferences.getString("selected_tv_host", null), preferences.getString("selected_tv_brand", null)))
     }
     var attempt by remember { mutableIntStateOf(0) }
     var connecting by remember { mutableStateOf(false) }
@@ -139,6 +137,7 @@ private fun SpectraApp(lifecycle: Lifecycle) {
     var queuedCommands by remember { mutableIntStateOf(0) }
 
     fun rememberPairing(device: TvDevice) {
+        if (selected?.let { DeviceRegistry.same(it, device) } != true) return
         val paired = device.copy(verified = true)
         saved = DeviceRegistry.upsert(saved, paired)
         savePairedDevices(preferences, saved)
@@ -197,11 +196,12 @@ private fun SpectraApp(lifecycle: Lifecycle) {
     // pairing saved on disk. Opening, retrying, or disconnecting cancels the old loop.
     LaunchedEffect(selected?.host, selected?.brand, attempt) {
         val device = selected
+        val generation = attempt
         sessionLock.withLock { closeTransports() }
-        if (device == null) return@LaunchedEffect
+        if (device == null || generation != attempt) return@LaunchedEffect
         var first = true
         var retryDelay = 2_000L
-        while (isActive) {
+        while (isActive && generation == attempt) {
             if (!first && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 delay(1_000)
                 continue
@@ -214,6 +214,7 @@ private fun SpectraApp(lifecycle: Lifecycle) {
                 "Roku" -> if (connected) sessionLock.withLock { client.verify(device).isSuccess } else false
                 else -> false
             }
+            if (generation != attempt) return@LaunchedEffect
             if (live) {
                 retryDelay = 2_000
                 if (!connected) rememberPairing(device)
@@ -240,16 +241,26 @@ private fun SpectraApp(lifecycle: Lifecycle) {
                     else -> Result.failure(IllegalArgumentException("Unsupported TV."))
                 }
             }
+            if (generation != attempt) return@LaunchedEffect
             if (device.brand == "Google TV") {
                 delay(350)
-                while (isActive && googleTvClient.status.value.let {
+                while (isActive && generation == attempt && googleTvClient.status.value.let {
                     it is ConnectionStatus.Connecting || it is ConnectionStatus.NeedsPairing
                 }) delay(300)
+                if (generation != attempt) return@LaunchedEffect
                 val actual = googleTvClient.status.value
                 if (actual is ConnectionStatus.Connected && actual.host == device.host) {
                     rememberPairing(device)
                 } else {
                     connected = false
+                    if (KeyManagerHelper.isHostPaired(context, device.host)) {
+                        val paired = device.copy(verified = true)
+                        saved = DeviceRegistry.upsert(saved, paired)
+                        selected = paired
+                        savePairedDevices(preferences, saved)
+                        preferences.edit().putString("selected_tv_host", paired.host)
+                            .putString("selected_tv_brand", paired.brand).apply()
+                    }
                     status = (actual as? ConnectionStatus.Error)?.message ?: "TV unavailable. Try again when it is awake."
                 }
             } else {
@@ -334,6 +345,7 @@ private fun SpectraApp(lifecycle: Lifecycle) {
                     }
                     else -> Result.failure(IllegalArgumentException("Unsupported device."))
                 }
+                if (sessionAttempt != attempt) return@withLock
                 result.onSuccess { if (!scanning) status = "Connected · ${target.name}" }.onFailure { error ->
                     status = error.message ?: "Command failed."
                     if (error !is IllegalArgumentException) connected = false
@@ -554,13 +566,13 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, connect
                                 modifier = Modifier.weight(1f).fillMaxHeight(), buttonWidth = 48.dp, buttonHeight = 48.dp, flexibleHeight = true)
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = if (connected && !busy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
                                 modifier = Modifier.weight(1f).fillMaxHeight().padding(2.dp),
                                 onClick = { onKey("Select") },
                                 enabled = connected && !busy
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text("OK", color = Color(0xFF17130B), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    Text("OK", color = if (connected && !busy) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 }
                             }
                             RemoteButton("→", "Right", onKey, connected && !busy,

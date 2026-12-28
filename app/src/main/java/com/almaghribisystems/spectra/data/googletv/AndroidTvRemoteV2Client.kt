@@ -188,11 +188,8 @@ class AndroidTvRemoteV2Client(
     }
 
     /** [quiet] keeps the current status while reopening a live session; failures still show. */
-    private fun isPrivateNumericHost(host: String): Boolean = runCatching {
-        if (!host.matches(Regex("^[0-9a-fA-F:.]+$"))) return false
-        val address = InetAddress.getByName(host)
-        address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress
-    }.getOrDefault(false)
+    private fun isPrivateNumericHost(host: String): Boolean =
+        com.almaghribisystems.spectra.data.DeviceRegistry.isLocalHost(host)
     private suspend fun connectInternal(host: String, quiet: Boolean = false) {
         val gen = sessionGen
         if (!quiet) _status.value = ConnectionStatus.Connecting("Connecting to $host:$DEFAULT_REMOTE_PORT...")
