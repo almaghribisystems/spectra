@@ -15,7 +15,19 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import androidx.lifecycle.Lifecycle
+import com.almaghribisystems.spectra.data.googletv.KeyManagerHelper
+import com.almaghribisystems.spectra.data.DeviceRegistry
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -48,7 +60,7 @@ import kotlinx.coroutines.isActive
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SpectraApp() }
+        setContent { SpectraApp(lifecycle) }
     }
 }
 
@@ -69,7 +81,7 @@ private fun loadPairedDevices(preferences: android.content.SharedPreferences): L
                 port = item.optInt("port", 0),
                 brand = brand,
                 model = item.optString("model").takeIf { it.isNotBlank() },
-                verified = item.optBoolean("verified", true),
+                verified = item.optBoolean("verified", false),
                 isTv = item.optBoolean("isTv", true)
             ))
         }
@@ -78,7 +90,7 @@ private fun loadPairedDevices(preferences: android.content.SharedPreferences): L
 
 private fun savePairedDevices(preferences: android.content.SharedPreferences, devices: List<TvDevice>) {
     val array = org.json.JSONArray()
-    devices.distinctBy { "${it.brand}:${it.host}" }.forEach { device ->
+    DeviceRegistry.savedOnly(devices).forEach { device ->
         array.put(org.json.JSONObject()
             .put("name", device.name)
             .put("host", device.host)
@@ -92,21 +104,25 @@ private fun savePairedDevices(preferences: android.content.SharedPreferences, de
 }
 
 @Composable
-private fun SpectraApp() {
+private fun SpectraApp(lifecycle: Lifecycle) {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("spectra_local", android.content.Context.MODE_PRIVATE) }
     var page by remember { mutableStateOf(Page.Remote) }
     var light by remember { mutableStateOf(preferences.getBoolean("light_theme", false)) }
     val restoredDevices = remember(preferences) { loadPairedDevices(preferences) }
-    var devices by remember { mutableStateOf(restoredDevices) }
+    var saved by remember { mutableStateOf(DeviceRegistry.savedOnly(restoredDevices)) }
+    var discovered by remember { mutableStateOf(emptyList<TvDevice>()) }
     var selected by remember {
-        mutableStateOf(restoredDevices.firstOrNull {
+        mutableStateOf(saved.firstOrNull {
             it.host == preferences.getString("selected_tv_host", null) &&
                 it.brand == preferences.getString("selected_tv_brand", null)
         })
     }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Scan your local network to find nearby televisions.") }
+    var attempt by remember { mutableIntStateOf(0) }
+    var connecting by remember { mutableStateOf(false) }
+    var connected by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Find a television on your Wi-Fi network.") }
     var manualIp by remember { mutableStateOf("") }
     var manualBrand by remember { mutableStateOf("Roku") }
     val scope = rememberCoroutineScope()
@@ -118,63 +134,212 @@ private fun SpectraApp() {
     val googleTvStatus by googleTvClient.status.collectAsState()
     var showGooglePin by remember { mutableStateOf(false) }
     var googlePin by remember { mutableStateOf("") }
-    LaunchedEffect(devices) { savePairedDevices(preferences, devices) }
-    LaunchedEffect(selected) {
-        selected?.let { device ->
-            preferences.edit()
-                .putString("selected_tv_host", device.host)
-                .putString("selected_tv_brand", device.brand)
-                .apply()
-            if (device.verified) {
-                val index = devices.indexOfFirst { it.host == device.host && it.brand == device.brand }
-                devices = if (index >= 0) devices.toMutableList().also { it[index] = device }
-                    else devices + device
+    val sessionLock = remember { Mutex() }
+    var forgetTarget by remember { mutableStateOf<TvDevice?>(null) }
+    var queuedCommands by remember { mutableIntStateOf(0) }
+
+    fun rememberPairing(device: TvDevice) {
+        val paired = device.copy(verified = true)
+        saved = DeviceRegistry.upsert(saved, paired)
+        savePairedDevices(preferences, saved)
+        selected = paired
+        preferences.edit().putString("selected_tv_host", paired.host)
+            .putString("selected_tv_brand", paired.brand).apply()
+        connected = true
+        status = "Connected · ${paired.name}"
+    }
+    suspend fun closeTransports() {
+        googleTvClient.disconnect()
+        vendorClient.disconnect()
+        fireClient.disconnect()
+    }
+    fun openDevice(device: TvDevice) {
+        if (device.brand == "Google Cast") {
+            page = Page.ScreenShare
+            return
+        }
+        if (!DeviceRegistry.supportsRemote(device.brand)) {
+            status = "${device.brand} does not expose a supported remote protocol."
+            return
+        }
+        if (!DeviceRegistry.isLocalHost(device.host)) {
+            status = "Enter the TV's numeric private-network IP address."
+            return
+        }
+        selected = saved.firstOrNull { DeviceRegistry.same(it, device) } ?: device.copy(verified = false)
+        connected = false
+        connecting = true
+        showGooglePin = false
+        googlePin = ""
+        page = Page.Remote
+        attempt++
+    }
+    fun disconnectSelected() {
+        selected = null
+        connected = false
+        connecting = false
+        showGooglePin = false
+        preferences.edit().remove("selected_tv_host").remove("selected_tv_brand").apply()
+        status = "Disconnected. Your paired TVs remain saved."
+        attempt++
+    }
+    fun forgetDevice(device: TvDevice) {
+        if (selected?.let { DeviceRegistry.same(it, device) } == true) disconnectSelected()
+        saved = saved.filterNot { DeviceRegistry.same(it, device) }
+        discovered = discovered.filterNot { DeviceRegistry.same(it, device) }
+        savePairedDevices(preferences, saved)
+        vendorClient.forget(device)
+        if (device.brand == "Google TV") KeyManagerHelper.forgetHost(context, device.host)
+        status = "Forgot ${device.name}. You can pair it again from Devices."
+    }
+
+    // The selected address is the session identity, distinct from the verified
+    // pairing saved on disk. Opening, retrying, or disconnecting cancels the old loop.
+    LaunchedEffect(selected?.host, selected?.brand, attempt) {
+        val device = selected
+        sessionLock.withLock { closeTransports() }
+        if (device == null) return@LaunchedEffect
+        var first = true
+        var retryDelay = 2_000L
+        while (isActive) {
+            if (!first && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                delay(1_000)
+                continue
             }
+            if (!first && !connected && saved.none { DeviceRegistry.same(it, device) }) break
+            val live = when (device.brand) {
+                "Google TV" -> (googleTvClient.status.value as? ConnectionStatus.Connected)?.host == device.host
+                "Samsung", "LG" -> vendorClient.isConnected(device)
+                "Fire TV" -> if (connected) sessionLock.withLock { fireClient.checkConnection(device.host) } else false
+                "Roku" -> if (connected) sessionLock.withLock { client.verify(device).isSuccess } else false
+                else -> false
+            }
+            if (live) {
+                retryDelay = 2_000
+                if (!connected) rememberPairing(device)
+                connecting = false
+                first = false
+                delay(10_000)
+                continue
+            }
+            connected = false
+            connecting = true
+            status = if (device.verified) "Reconnecting to ${device.name}…"
+                else "Connecting to ${device.name}. Approve SPECTRA on the TV if prompted."
+            val result: Result<TvDevice>? = sessionLock.withLock {
+                when (device.brand) {
+                    "Roku" -> client.verify(device)
+                    "Samsung", "LG" -> vendorClient.connect(device).map { device }
+                    "Fire TV" -> fireClient.connect(device.host).map { device }
+                    "Google TV" -> {
+                        googleTvClient.connect(device.host)
+                        // Do not replay the pairing prompt. Wait for protocol confirmation
+                        // or let the owner enter the TV's code.
+                        null
+                    }
+                    else -> Result.failure(IllegalArgumentException("Unsupported TV."))
+                }
+            }
+            if (device.brand == "Google TV") {
+                delay(350)
+                while (isActive && googleTvClient.status.value.let {
+                    it is ConnectionStatus.Connecting || it is ConnectionStatus.NeedsPairing
+                }) delay(300)
+                val actual = googleTvClient.status.value
+                if (actual is ConnectionStatus.Connected && actual.host == device.host) {
+                    rememberPairing(device)
+                } else {
+                    connected = false
+                    status = (actual as? ConnectionStatus.Error)?.message ?: "TV unavailable. Try again when it is awake."
+                }
+            } else {
+                result?.onSuccess { rememberPairing(it) }?.onFailure {
+                    status = (it.message ?: "TV unavailable.") +
+                        if (saved.any { paired -> DeviceRegistry.same(paired, device) }) " Pairing saved; reconnecting automatically." else ""
+                }
+            }
+            connecting = false
+            first = false
+            if (!connected && saved.none { DeviceRegistry.same(it, device) }) break
+            delay(if (connected) 10_000 else retryDelay)
+            if (!connected) retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
         }
     }
-    LaunchedEffect(Unit) {
-        val remembered = selected
-        if (remembered != null && remembered.verified) {
-            busy = true
-            page = Page.Remote
-            status = "Restoring your paired ${remembered.brand} connection…"
-            when (remembered.brand) {
-                "Samsung", "LG" -> vendorClient.connect(remembered)
-                    .onSuccess { selected = remembered; status = "Reconnected · ${remembered.name}" }
-                    .onFailure { status = it.message ?: "Could not reconnect to ${remembered.name}. Your pairing is still saved." }
-                "Google TV" -> googleTvClient.connect(remembered.host)
-                "Fire TV" -> fireClient.connect(remembered.host)
-                    .onSuccess { status = "Reconnected · ${remembered.name}" }
-                    .onFailure { status = it.message ?: "Could not reconnect. Your pairing is still saved." }
-                "Roku" -> client.verify(remembered)
-                    .onSuccess { selected = it.copy(verified = true); status = "Reconnected · ${remembered.name}" }
-                    .onFailure { status = it.message ?: "Roku is unavailable. Your saved device remains in SPECTRA." }
-            }
-            busy = false
+
+    fun scan() {
+        if (scanning) return
+        scanning = true
+        status = "Searching your local network…"
+        scope.launch {
+            try {
+                discovered = discovery.scan()
+                status = if (discovered.isEmpty()) "No devices found. Paired TVs remain saved."
+                    else "${discovered.size} network device(s) found."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { status = e.message ?: "Discovery failed." }
+            finally { scanning = false }
         }
     }
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        status = if (granted) "Nearby-device access granted. Tap Find nearby TVs to scan." else
-            "Nearby-device permission is required to discover TVs on your Wi-Fi."
+        if (granted) scan() else status = "Nearby-device permission denied. You can still try connecting by IP."
     }
-
-    LaunchedEffect(googleTvStatus) {
+    LaunchedEffect(googleTvStatus, selected?.host) {
+        val device = selected ?: return@LaunchedEffect
+        if (device.brand != "Google TV") return@LaunchedEffect
         when (val connection = googleTvStatus) {
             is ConnectionStatus.NeedsPairing -> {
                 showGooglePin = true
                 status = "Enter the six-character code shown on your Google TV."
             }
-            is ConnectionStatus.Connected -> {
+            is ConnectionStatus.Connected -> if (connection.host == device.host) {
                 showGooglePin = false
-                selected = selected?.copy(verified = true)
-                status = "Connected · " + connection.deviceName
-                page = Page.Remote
+                connecting = false
+                if (!connected) rememberPairing(device)
             }
             is ConnectionStatus.Connecting -> status = connection.message
-            is ConnectionStatus.Error -> { showGooglePin = false; status = connection.message }
-            else -> Unit
+            is ConnectionStatus.Error -> { showGooglePin = false; connected = false; status = connection.message }
+            is ConnectionStatus.Disconnected -> { connected = false; showGooglePin = false }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            googleTvClient.disconnect()
+            vendorClient.close()
+            CoroutineScope(Dispatchers.IO).launch { fireClient.disconnect() }
+        }
+    }
+
+    fun sendKey(key: String) {
+        val target = selected ?: return
+        if (!connected || connecting || queuedCommands >= 8) return
+        val sessionAttempt = attempt
+        queuedCommands++
+        scope.launch {
+            try {
+                sessionLock.withLock {
+                    if (attempt != sessionAttempt || selected?.let { DeviceRegistry.same(it, target) } != true || !connected)
+                        return@withLock
+                    val result = when (target.brand) {
+                    "Roku" -> client.keypress(target, key)
+                    "Fire TV" -> fireClient.keypress(target.host, key)
+                    "Samsung", "LG" -> vendorClient.keypress(target, key)
+                    "Google TV" -> {
+                        val mapped = googleRemoteKey(key)
+                        if (mapped == null) Result.failure(IllegalArgumentException("Unsupported Google TV command."))
+                        else if ((googleTvClient.status.value as? ConnectionStatus.Connected)?.host != target.host)
+                            Result.failure(IllegalStateException("Google TV is disconnected."))
+                        else { googleTvClient.sendKey(mapped); Result.success(Unit) }
+                    }
+                    else -> Result.failure(IllegalArgumentException("Unsupported device."))
+                }
+                result.onSuccess { if (!scanning) status = "Connected · ${target.name}" }.onFailure { error ->
+                    status = error.message ?: "Command failed."
+                    if (error !is IllegalArgumentException) connected = false
+                }
+                }
+            } finally { queuedCommands-- }
         }
     }
     SpectraTheme(light) {
@@ -192,7 +357,7 @@ private fun SpectraApp() {
                 NavigationBar(
                     containerColor = Color.Transparent,
                     tonalElevation = 0.dp,
-                    modifier = Modifier.height(72.dp)
+                    modifier = Modifier.navigationBarsPadding().heightIn(min = 72.dp)
                 ) {
                     Page.entries.forEach { item ->
                         NavigationBarItem(
@@ -204,14 +369,15 @@ private fun SpectraApp() {
                                 Page.ScreenShare -> Icons.Rounded.ScreenShare
                                 Page.Settings -> Icons.Rounded.Settings
                             }, contentDescription = item.name) },
-                            label = { Text(when (item) { Page.ScreenShare -> "Screen share"; else -> item.name }) }
+                            label = { Text(when (item) { Page.ScreenShare -> "Cast"; else -> item.name }, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                     }
                 }
                 }
             }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp)) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 560.dp).fillMaxSize().padding(horizontal = 16.dp)) {
                 Box(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 22.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("SPECTRA", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.6.sp)
@@ -222,138 +388,32 @@ private fun SpectraApp() {
                             .background(MaterialTheme.colorScheme.surface, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Wifi, contentDescription = "Local network", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Rounded.Wifi, contentDescription = if (connected) "TV connected" else "TV not connected", tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
                     }
                 }
                 Crossfade(targetState = page, label = "spectra-page-transition") { activePage ->
                 when (activePage) {
-                    Page.Remote -> RemotePage(selected, status, busy, client, fireClient, vendorClient, googleTvClient, scope) { status = it }
-                    Page.Devices -> DevicesPage(devices, selected, manualIp, manualBrand, busy,
-                        onIp = { manualIp = it },
-                        onBrand = { manualBrand = it },
+                    Page.Remote -> RemotePage(selected, status, connecting, connected,
+                        onKey = ::sendKey, onRetry = { selected?.let(::openDevice) },
+                        onDisconnect = ::disconnectSelected, onFind = { page = Page.Devices },
+                        onRePair = { selected?.let { device ->
+                            vendorClient.forget(device)
+                            if (device.brand == "Google TV") KeyManagerHelper.forgetHost(context, device.host)
+                            openDevice(device)
+                        } })
+                    Page.Devices -> DevicesPage(DeviceRegistry.merge(saved, discovered), selected, manualIp, manualBrand,
+                        scanning || connecting, onIp = { manualIp = it }, onBrand = { manualBrand = it },
                         onScan = {
                             if (Build.VERSION.SDK_INT >= 33 &&
                                 ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                nearbyPermissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
-                            } else {
-                                busy = true; status = "Searching your local network…"
-                                scope.launch {
-                                    runCatching { discovery.scan() }
-                                        .onSuccess {
-                                            devices = (devices + it).distinctBy { found -> "${found.brand}:${found.host}" }
-                                            status = if (it.isEmpty()) "No new devices found. Previously paired TVs remain saved." else "${it.size} network device(s) found. Select a supported TV to continue."
-                                        }
-                                        .onFailure { status = it.message ?: "Discovery failed." }
-                                    busy = false
-                                }
-                            }
+                            ) nearbyPermissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES) else scan()
                         },
                         onManual = {
                             val host = manualIp.trim()
                             val brand = manualBrand
-                            if (host.isNotEmpty()) {
-                                busy = true
-                                scope.launch {
-                                    when (brand) {
-                                        "Roku" -> client.verify(TvDevice("Roku at $host", host)).onSuccess { verified ->
-                                            devices = (devices.filterNot { it.host == host } + verified)
-                                            selected = verified
-                                            preferences.edit().putString("last_roku_ip", host).apply()
-                                            status = "Connected to ${verified.name}."
-                                            page = Page.Remote
-                                        }.onFailure { status = it.message ?: "Could not verify this Roku." }
-                                        "Fire TV" -> fireClient.connect(host).onSuccess {
-                                            val device = TvDevice("Fire TV at $host", host, 5555, brand, verified = true)
-                                            devices = (devices.filterNot { it.host == host } + device)
-                                            selected = device
-                                            status = "Fire TV connected. Approve SPECTRA's ADB key on the TV if prompted."
-                                            page = Page.Remote
-                                        }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
-                                        "Google TV" -> {
-                                            val device = TvDevice("Google TV at $host", host, 6466, brand, isTv = true)
-                                            devices = (devices.filterNot { it.host == host } + device)
-                                            selected = device
-                                            status = "Connecting to Google TV. Pairing may request a code from the television."
-                                            page = Page.Remote
-                                            googleTvClient.connect(host)
-                                        }
-                                        "Samsung", "LG" -> {
-                                            val candidate = TvDevice("$brand at $host", host,
-                                                if (brand == "Samsung") 8001 else 3000, brand, verified = false, isTv = true)
-                                            // Keep manually entered TVs in the local device list even if the
-                                            // owner has not approved the first pairing request yet.
-                                            devices = (devices.filterNot { it.host == host && it.brand == brand } + candidate)
-                                            vendorClient.connect(candidate).onSuccess {
-                                                val paired = candidate.copy(verified = true)
-                                                devices = devices.filterNot { it.host == host && it.brand == brand } + paired
-                                                selected = paired
-                                                status = "Paired · ${paired.name}"
-                                                page = Page.Remote
-                                            }.onFailure {
-                                                selected = candidate
-                                                status = it.message ?: "$brand pairing failed. The TV remains saved; tap Pair to retry."
-                                                page = Page.Remote
-                                            }
-                                        }
-                                    }
-                                    busy = false
-                                }
-                            }
+                            openDevice(TvDevice("$brand at $host", host, DeviceRegistry.defaultPort(brand), brand, isTv = true))
                         },
-                        onConnect = { device ->
-                            busy = true
-                            status = when (device.brand) {
-                                "Samsung" -> "Sending a secure pairing request to the Samsung TV. Watch the TV screen and approve SPECTRA."
-                                "LG" -> "Sending a webOS pairing request to the LG TV. Watch the TV screen and approve SPECTRA."
-                                "Google TV" -> "Starting Google TV's native pairing handshake…"
-                                "Fire TV" -> "Opening the Fire TV ADB authorization handshake…"
-                                "Roku" -> "Checking Roku's local control endpoint…"
-                                "Google Cast" -> "Opening Android screen-sharing controls. A Cast receiver is not a TV remote-pairing endpoint."
-                                else -> "Checking whether this device exposes a supported remote-control protocol…"
-                            }
-                            scope.launch {
-                                if (device.brand == "Fire TV") {
-                                    fireClient.connect(device.host).onSuccess {
-                                        selected = device.copy(verified = true)
-                                        status = "Fire TV connected. Approve SPECTRA's ADB key on the TV if prompted."
-                                        page = Page.Remote
-                                    }.onFailure { status = it.message ?: "Fire TV pairing failed. Enable ADB Debugging and approve SPECTRA on the TV." }
-                                } else if (device.brand == "Google Cast") {
-                                    selected = null
-                                    page = Page.ScreenShare
-                                    status = "Google Cast receiver detected. Use the Android system picker for compatible casting. This receiver does not expose the TV remote-pairing protocol."
-                                } else if (device.brand == "Google TV") {
-                                    selected = device
-                                    page = Page.Remote
-                                    googleTvClient.connect(device.host)
-                                    status = "Connecting to Google TV. Pairing may request a code from the television."
-                                } else if (device.brand == "Samsung" || device.brand == "LG") {
-                                    // Open the remote immediately for a saved TV, even if it is asleep.
-                                    // Pairing credentials remain saved and the adapter reconnects on the next keypress.
-                                    selected = device
-                                    page = Page.Remote
-                                    vendorClient.connect(device).onSuccess {
-                                        selected = device.copy(verified = true)
-                                        status = if (device.verified) "Reconnected · ${device.name}"
-                                            else "Pairing request sent to ${device.brand}. Approve SPECTRA on the television to continue…"
-                                    }.onFailure {
-                                        status = if (device.verified) "TV unavailable right now. Your pairing is still saved; SPECTRA will reconnect when it is reachable."
-                                            else (it.message ?: "${device.brand} pairing failed.")
-                                    }
-                                } else if (device.brand != "Roku") {
-                                    status = "${device.brand} detected. This TV protocol is not supported yet."
-                                } else {
-                                    client.verify(device).onSuccess { verified ->
-                                        selected = verified
-                                        preferences.edit().putString("last_roku_ip", verified.host).apply()
-                                        status = "Connected · ${verified.model ?: verified.name}"
-                                        page = Page.Remote
-                                    }.onFailure { status = it.message ?: "Connection failed. Check that Roku external control is enabled." }
-                                }
-                                busy = false
-                            }
-                        }, status = status)
+                        onConnect = ::openDevice, onForget = { forgetTarget = it }, status = status)
                     Page.ScreenShare -> ScreenSharePage()
                     Page.Settings -> SettingsPage(light) {
                         light = it
@@ -361,9 +421,16 @@ private fun SpectraApp() {
                     }
                 }
                 }
+                forgetTarget?.let { target ->
+                    AlertDialog(onDismissRequest = { forgetTarget = null },
+                        title = { Text("Forget ${target.name}?") },
+                        text = { Text("SPECTRA will remove the saved device. You may need to authorize pairing on the TV again.") },
+                        confirmButton = { TextButton(onClick = { forgetDevice(target); forgetTarget = null }) { Text("Forget") } },
+                        dismissButton = { TextButton(onClick = { forgetTarget = null }) { Text("Cancel") } })
+                }
                 if (showGooglePin) {
                     AlertDialog(
-                        onDismissRequest = { showGooglePin = false; googleTvClient.disconnect() },
+                        onDismissRequest = { disconnectSelected() },
                         title = { Text("Pair with Google TV") },
                         text = {
                             Column {
@@ -381,17 +448,19 @@ private fun SpectraApp() {
                                 scope.launch { googleTvClient.finishPairing(pin) }
                             }) { Text("Pair") }
                         },
-                        dismissButton = { TextButton(onClick = { showGooglePin = false; googleTvClient.disconnect() }) { Text("Cancel") } }
+                        dismissButton = { TextButton(onClick = { disconnectSelected() }) { Text("Cancel") } }
                     )
                 }
+            }
             }
         }
     }
 }
 
 @Composable
-private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient, googleTvClient: AndroidTvRemoteV2Client,
-                       scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
+private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, connected: Boolean,
+                       onKey: (String) -> Unit, onRetry: () -> Unit, onDisconnect: () -> Unit,
+                       onFind: () -> Unit, onRePair: () -> Unit) {
     var showNumberPad by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
@@ -400,19 +469,29 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
         Text("TV REMOTE", fontSize = 10.sp, letterSpacing = 2.2.sp, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(5.dp))
         Text(device?.name ?: "No TV connected", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
-        if (device?.verified == true) {
+        if (connected) {
             Text("Connected · ready to control", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
         } else if (device != null) {
-            Text("Pairing may be required", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+            Text(if (busy) "Connecting…" else if (device.verified) "Paired · offline" else "Not paired", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
         }
+        if (device != null && !connected) Text(status, color = MaterialTheme.colorScheme.secondary,
+            fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(16.dp))
 
         if (device == null) {
             Text("Your remote is ready.", fontSize = 23.sp, fontWeight = FontWeight.Medium)
             Text("Find a television on your Wi-Fi network to begin pairing.", color = MaterialTheme.colorScheme.secondary)
+            Button(onClick = onFind) { Text("Find TVs") }
         } else {
+            Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                if (!connected && !busy) TextButton(onClick = onRetry) { Text("Retry") }
+                if (!connected && !busy && device.verified && device.brand in setOf("Samsung", "LG", "Google TV"))
+                    TextButton(onClick = onRePair) { Text("Re-pair") }
+                TextButton(onClick = onDisconnect, enabled = !busy || device.brand == "Google TV") { Text("Disconnect") }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp))
             val supportsVolume = device.isTv || device.brand in setOf("Fire TV", "Samsung", "LG", "Google TV")
-            val supportsChannels = device.isTv || device.brand in setOf("Samsung", "LG", "Google TV")
+            val supportsChannels = device.brand != "Fire TV" && (device.isTv || device.brand in setOf("Samsung", "LG", "Google TV"))
 
             // Familiar top row: power, home and back are separated from navigation.
             Row(
@@ -420,13 +499,12 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                RemoteButton("Power", "PowerOff", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
-                    buttonWidth = 82.dp, buttonHeight = 50.dp, pill = true)
-                Spacer(Modifier.weight(1f))
-                RemoteButton("Home", "Home", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
-                    buttonWidth = 76.dp, buttonHeight = 50.dp, pill = true)
-                RemoteButton("Back", "Back", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
-                    buttonWidth = 76.dp, buttonHeight = 50.dp, pill = true)
+                RemoteButton("Power", "PowerOff", onKey, connected && !busy,
+                    modifier = Modifier.weight(1f), buttonHeight = 50.dp, pill = true)
+                RemoteButton("Home", "Home", onKey, connected && !busy,
+                    modifier = Modifier.weight(1f), buttonHeight = 50.dp, pill = true)
+                RemoteButton("Back", "Back", onKey, connected && !busy,
+                    modifier = Modifier.weight(1f), buttonHeight = 50.dp, pill = true)
             }
 
             Spacer(Modifier.height(22.dp))
@@ -434,76 +512,79 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
             // Main navigation is the largest, easiest-to-reach control.
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (supportsVolume) {
                     Column(
+                        modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text("VOLUME", fontSize = 9.sp, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.secondary)
-                        RemoteButton("＋", "VolumeUp", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        RemoteButton("＋", "VolumeUp", onKey, connected && !busy,
                             buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
-                        RemoteButton("Mute", "VolumeMute", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        RemoteButton("Mute", "VolumeMute", onKey, connected && !busy,
                             buttonWidth = 58.dp, buttonHeight = 54.dp, pill = true)
-                        RemoteButton("－", "VolumeDown", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        RemoteButton("－", "VolumeDown", onKey, connected && !busy,
                             buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
                     }
                 } else {
-                    Spacer(Modifier.width(58.dp))
+                    Spacer(Modifier.weight(1f))
                 }
 
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(178.dp)
+                    modifier = Modifier.weight(3f).aspectRatio(1f)
                 ) {
                     Column(
-                        Modifier.fillMaxSize().padding(9.dp),
+                        Modifier.fillMaxSize().padding(3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        RemoteButton("↑", "Up", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
-                            buttonWidth = 52.dp, buttonHeight = 48.dp)
+                        RemoteButton("↑", "Up", onKey, connected && !busy,
+                            modifier = Modifier.weight(1f).width(52.dp), buttonWidth = 52.dp, buttonHeight = 48.dp, flexibleHeight = true)
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().weight(1f),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RemoteButton("←", "Left", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
-                                buttonWidth = 48.dp, buttonHeight = 52.dp)
+                            RemoteButton("←", "Left", onKey, connected && !busy,
+                                modifier = Modifier.weight(1f).fillMaxHeight(), buttonWidth = 48.dp, buttonHeight = 48.dp, flexibleHeight = true)
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(58.dp),
-                                onClick = { send(client, fireClient, vendorClient, googleTvClient, device, "Select", scope, setStatus) }
+                                modifier = Modifier.weight(1f).fillMaxHeight().padding(2.dp),
+                                onClick = { onKey("Select") },
+                                enabled = connected && !busy
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text("OK", color = Color(0xFF17130B), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 }
                             }
-                            RemoteButton("→", "Right", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
-                                buttonWidth = 48.dp, buttonHeight = 52.dp)
+                            RemoteButton("→", "Right", onKey, connected && !busy,
+                                modifier = Modifier.weight(1f).fillMaxHeight(), buttonWidth = 48.dp, buttonHeight = 48.dp, flexibleHeight = true)
                         }
-                        RemoteButton("↓", "Down", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
-                            buttonWidth = 52.dp, buttonHeight = 48.dp)
+                        RemoteButton("↓", "Down", onKey, connected && !busy,
+                            modifier = Modifier.weight(1f).width(52.dp), buttonWidth = 52.dp, buttonHeight = 48.dp, flexibleHeight = true)
                     }
                 }
 
                 if (supportsChannels) {
                     Column(
+                        modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text("CHANNEL", fontSize = 9.sp, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.secondary)
-                        RemoteButton("CH ＋", "ChannelUp", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        RemoteButton("CH ＋", "ChannelUp", onKey, connected && !busy,
                             buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
-                        RemoteButton("CH －", "ChannelDown", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                        RemoteButton("CH －", "ChannelDown", onKey, connected && !busy,
                             buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
                     }
                 } else {
-                    Spacer(Modifier.width(58.dp))
+                    Spacer(Modifier.weight(1f))
                 }
             }
 
@@ -514,25 +595,27 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                RemoteButton("Rewind", "Rev", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                RemoteButton("Rewind", "Rev", onKey, connected && !busy,
                     modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
-                RemoteButton("Play", "Play", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                RemoteButton("Play", "Play", onKey, connected && !busy,
                     modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
-                RemoteButton("Forward", "Fwd", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                RemoteButton("Forward", "Fwd", onKey, connected && !busy,
                     modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
             }
 
-            if (device.isTv) {
+            if (device.isTv && device.brand in setOf("Roku", "Samsung", "LG", "Google TV")) {
                 Spacer(Modifier.height(18.dp))
                 Text("INPUT SOURCE", fontSize = 9.sp, letterSpacing = 1.5.sp, color = MaterialTheme.colorScheme.secondary)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RemoteButton("TV", "InputTuner", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    RemoteButton(if (device.brand == "Google TV") "Input" else "TV", "InputTuner", onKey, connected && !busy,
                         modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
-                    RemoteButton("HDMI 1", "InputHDMI1", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    if (device.brand != "Google TV") {
+                    RemoteButton("HDMI 1", "InputHDMI1", onKey, connected && !busy,
                         modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
-                    RemoteButton("HDMI 2", "InputHDMI2", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    RemoteButton("HDMI 2", "InputHDMI2", onKey, connected && !busy,
                         modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
+                    }
                 }
             }
 
@@ -553,20 +636,20 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
                     listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0)).forEach { digitRow ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             digitRow.forEach { digit ->
-                                RemoteButton(digit.toString(), "Lit_$digit", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                                RemoteButton(digit.toString(), "Lit_$digit", onKey, connected && !busy,
                                     modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
                             }
                             if (digitRow.size == 1) Spacer(Modifier.weight(2f))
                         }
                     }
-                    RemoteButton("Search", "Search", client, fireClient, vendorClient, googleTvClient, device, scope, setStatus,
+                    RemoteButton("Search", "Search", onKey, connected && !busy,
                         modifier = Modifier.fillMaxWidth(), buttonHeight = 48.dp, pill = true)
                 }
             }
         }
 
         Spacer(Modifier.height(12.dp))
-        Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+        if (device == null || connected) Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -575,17 +658,13 @@ private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, client:
 private fun RemoteButton(
     label: String,
     key: String,
-    client: RokuClient,
-    fireClient: FireTvClient,
-    vendorClient: VendorTvClient,
-    googleTvClient: AndroidTvRemoteV2Client,
-    device: TvDevice,
-    scope: kotlinx.coroutines.CoroutineScope,
-    setStatus: (String) -> Unit,
+    onKey: (String) -> Unit,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
     buttonWidth: androidx.compose.ui.unit.Dp = 58.dp,
     buttonHeight: androidx.compose.ui.unit.Dp = 58.dp,
-    pill: Boolean = false
+    pill: Boolean = false,
+    flexibleHeight: Boolean = false
 ) {
     val repeatWhileHeld = key in setOf(
         "Up", "Down", "Left", "Right",
@@ -593,30 +672,28 @@ private fun RemoteButton(
         "ChannelUp", "ChannelDown",
         "Rev", "Fwd"
     )
+    val scope = rememberCoroutineScope()
+    val currentKeyHandler by rememberUpdatedState(onKey)
     FilledTonalButton(
-        onClick = { },
+        onClick = { currentKeyHandler(key) },
+        enabled = enabled,
         modifier = modifier
             .padding(2.dp)
-            .then(if (modifier == Modifier) Modifier.size(buttonWidth, buttonHeight) else Modifier.height(buttonHeight))
-            .pointerInput(key, device.host, device.brand) {
-                detectTapGestures(
-                    onPress = {
-                        send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus)
-                        val repeatJob = if (repeatWhileHeld) scope.launch {
-                            delay(400)
-                            while (isActive) {
-                                send(client, fireClient, vendorClient, googleTvClient, device, key, scope, setStatus)
-                                delay(160)
-                            }
-                        } else null
-                        try {
-                            tryAwaitRelease()
-                        } finally {
-                            repeatJob?.cancel()
+            .then(if (flexibleHeight) Modifier else if (modifier == Modifier) Modifier.size(buttonWidth, buttonHeight) else Modifier.height(buttonHeight))
+            .then(if (repeatWhileHeld && enabled) Modifier.pointerInput(key, enabled) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val repeatJob = scope.launch {
+                        delay(420)
+                        while (isActive) {
+                            currentKeyHandler(key)
+                            delay(180)
                         }
                     }
-                )
-            },
+                    try { waitForUpOrCancellation(pass = PointerEventPass.Initial) }
+                    finally { repeatJob.cancel() }
+                }
+            } else Modifier),
         shape = if (pill) RoundedCornerShape(17.dp) else CircleShape,
         contentPadding = PaddingValues(horizontal = if (pill) 7.dp else 0.dp, vertical = 0.dp)
     ) {
@@ -679,29 +756,10 @@ private fun googleRemoteKey(key: String): RemoteKey? = when (key) {
             RemoteKey.DIGIT_5, RemoteKey.DIGIT_6, RemoteKey.DIGIT_7, RemoteKey.DIGIT_8, RemoteKey.DIGIT_9).getOrNull(digit)
     }
 }
-private fun send(client: RokuClient, fireClient: FireTvClient, vendorClient: VendorTvClient, googleTvClient: AndroidTvRemoteV2Client, device: TvDevice, key: String,
-                 scope: kotlinx.coroutines.CoroutineScope, setStatus: (String) -> Unit) {
-    scope.launch {
-        when (device.brand) {
-            "Fire TV" -> fireClient.keypress(key).onSuccess { setStatus("Sent $key") }
-                .onFailure { setStatus(it.message ?: "Fire TV command failed.") }
-            "Samsung", "LG" -> vendorClient.keypress(device.brand, key).onSuccess { setStatus("Sent $key") }
-                .onFailure { setStatus(it.message ?: "${device.brand} command failed.") }
-            "Google TV" -> {
-                val mapped = googleRemoteKey(key)
-                if (mapped == null) setStatus("This key is not supported by the Google TV remote protocol.")
-                else { googleTvClient.sendKey(mapped); setStatus("Sent $key") }
-            }
-            else -> client.keypress(device, key).onSuccess { setStatus("Sent $key") }
-                .onFailure { setStatus(it.message ?: "Command failed.") }
-        }
-    }
-}
-
 @Composable
 private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: String, manualBrand: String, busy: Boolean,
                         onIp: (String) -> Unit, onBrand: (String) -> Unit, onScan: () -> Unit, onManual: () -> Unit,
-                        onConnect: (TvDevice) -> Unit, status: String) {
+                        onConnect: (TvDevice) -> Unit, onForget: (TvDevice) -> Unit, status: String) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Devices", style = MaterialTheme.typography.headlineLarge)
@@ -771,14 +829,20 @@ private fun DevicesPage(devices: List<TvDevice>, selected: TvDevice?, manualIp: 
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(device.model ?: device.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text("\${device.brand}  ·  \${device.host}", style = MaterialTheme.typography.bodySmall,
+                            Text("${device.brand}  ·  ${device.host}", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary, maxLines = 1)
-                            Text(if (device.verified) "Paired · reconnect automatically"
+                            Text(if (device.verified) "Paired · saved"
+                                else if (device.brand == "Google Cast") "Cast receiver"
+                                else if (!DeviceRegistry.supportsRemote(device.brand)) "Discovery only"
                                 else "Found · pairing required", style = MaterialTheme.typography.labelSmall,
                                 color = if (device.verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
                         }
-                        TextButton(onClick = { onConnect(device) }, enabled = !busy) {
-                            Text(if (device.verified) "Open" else "Pair")
+                        Column(horizontalAlignment = Alignment.End) {
+                            TextButton(onClick = { onConnect(device) }, enabled = !busy &&
+                                (DeviceRegistry.supportsRemote(device.brand) || device.brand == "Google Cast")) {
+                                Text(if (device.verified) "Open" else if (device.brand == "Google Cast") "Cast" else "Pair")
+                            }
+                            if (device.verified) TextButton(onClick = { onForget(device) }, enabled = !busy) { Text("Forget") }
                         }
                     }
                 }
@@ -849,7 +913,7 @@ private fun ScreenSharePage() {
                     textAlign = centerTextAlign
                 )
                 Text(
-                    "Mirror your phone display to a compatible TV. On your Galaxy, use Samsung Smart View from Quick Settings; other Android devices may use Cast or Wireless display.",
+                    "Mirror your phone display to a compatible TV. On Samsung phones, use Smart View from Quick Settings; other Android devices may use Cast or Wireless display.",
                     modifier = centeredText,
                     color = MaterialTheme.colorScheme.secondary,
                     style = MaterialTheme.typography.bodyMedium,
@@ -946,7 +1010,7 @@ private fun SettingsPage(light: Boolean, onLight: (Boolean) -> Unit) {
         ListItem(headlineContent = { Text("Light appearance") }, supportingContent = { Text("Switch between ivory and graphite themes.") },
             trailingContent = { Switch(checked = light, onCheckedChange = onLight) })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version 1.0.6") })
+        ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version ${BuildConfig.VERSION_NAME}") })
         HorizontalDivider()
         Text("LEGAL & SUPPORT", modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
             fontSize = 10.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)

@@ -12,14 +12,14 @@ SPECTRA is a native Android TV remote and media-casting application by AlMaghrib
 - Samsung Tizen remote control through the local WebSocket remote-control service.
 - LG webOS remote control through the local webOS second-screen service and on-TV registration approval.
 - Google TV / Android TV Remote v2 pairing and remote-control protocol.
-- Google Cast media URL playback to compatible Cast receivers.
-- Saves appearance and the last Roku IP locally on the device.
+- Google Cast receivers are discoverable; Android system display-sharing controls handle actual phone-to-TV mirroring when supported.
+- Saves authorized TV pairings and the last active TV locally; reconnects automatically while the app is open and on relaunch. Disconnect stops automatic reconnection; Forget removes the saved TV and its per-TV credentials. The Fire TV ADB identity is shared by the app; revoke authorization on the TV if needed.
 - In-app privacy notice and terms links.
 
 ## Compatibility and limitations
 SPECTRA supports protocol-based integrations, not every television ever made. Device discovery depends on the TV, firmware, router and local-network settings. A discovered device is not necessarily controllable. Some manufacturers restrict remote access to particular models, regions, firmware versions or settings.
 
-Screen mirroring, IR blaster control, proprietary RF remotes, AirPlay control, and direct control of every streaming box or television brand are not implemented. Google Cast sends compatible media URLs to a Cast receiver; it does not mirror the phone display. DRM-protected services may require their official app integration.
+Universal in-app screen mirroring, IR blaster control, proprietary RF remotes, AirPlay control, and direct control of every streaming box or television brand are not implemented. Screen sharing opens Android’s own Cast or Smart View controls and depends on phone/TV support; it does not expose the TV’s live picture. DRM-protected services may require their official app integration.
 
 No manufacturer is marked as physically certified until testing on real devices is completed. See [compatibility](docs/COMPATIBILITY.md).
 

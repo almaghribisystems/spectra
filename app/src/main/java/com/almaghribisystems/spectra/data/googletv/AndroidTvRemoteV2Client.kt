@@ -114,7 +114,7 @@ class AndroidTvRemoteV2Client(
     private var pairingDeferred: CompletableDeferred<Boolean>? = null
 
     private var sessionJob: Job? = null
-    private var sendChannel = Channel<RemoteMessage>(Channel.UNLIMITED)
+    private var sendChannel = Channel<RemoteMessage>(64)
     private var sendJob: Job? = null
     private var imeCounter = 0
     private var fieldCounter = 0
@@ -167,8 +167,10 @@ class AndroidTvRemoteV2Client(
         disconnect()
         wantVoice = false
 
+        _status.value = ConnectionStatus.Connecting("Connecting to the TV…")
         sessionJob = scope.launch(Dispatchers.IO) {
-            connectInternal(host)
+            if (KeyManagerHelper.isHostPaired(context, host)) connectInternal(host)
+            else startPairingFlow(host)
         }
     }
 
@@ -198,12 +200,15 @@ class AndroidTvRemoteV2Client(
         try {
             val sslContext = KeyManagerHelper.getOrCreateSslContext(context, CLIENT_NAME)
             val socket = sslContext.socketFactory.createSocket() as SSLSocket
-            socket.soTimeout = 0 // Infinite read timeout for persistent connection
+            socket.soTimeout = 35_000 // A silent or unreachable peer must eventually reconnect.
             socket.keepAlive = true
             socket.tcpNoDelay = true
 
+            remoteSocket = socket
             socket.connect(InetSocketAddress(host, DEFAULT_REMOTE_PORT), 5000)
             socket.startHandshake()
+            if (gen != sessionGen) { socket.close(); return }
+
 
             // Extract TV name from certificate if available
             val certs = socket.session.peerCertificates
@@ -223,7 +228,7 @@ class AndroidTvRemoteV2Client(
 
             // Outbound message queue processed on Dispatchers.IO to guarantee FIFO and avoid NetworkOnMainThreadException
             sendJob?.cancel()
-            val channel = Channel<RemoteMessage>(Channel.UNLIMITED)
+            val channel = Channel<RemoteMessage>(64)
             sendChannel = channel
             sendJob = scope.launch(Dispatchers.IO) {
                 for (msg in channel) {
@@ -235,15 +240,18 @@ class AndroidTvRemoteV2Client(
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error writing message to remote socket: ${e.message}", e)
-                        if (remoteSocket?.isConnected != true) {
-                            break
+                        if (gen == sessionGen) {
+                            runCatching { socket.close() }
+                            _status.value = ConnectionStatus.Disconnected
                         }
+                        break
                     }
                 }
             }
 
             if (!quiet) _status.value = ConnectionStatus.Connecting("Configuring session...")
             readRemoteLoop(inputStream, gen)
+            runCatching { socket.close() }
 
         } catch (e: Exception) {
             if (gen != sessionGen) return // superseded by a newer session
@@ -263,12 +271,16 @@ class AndroidTvRemoteV2Client(
     }
 
     private suspend fun startPairingFlow(host: String) = withContext(Dispatchers.IO) {
+        val gen = sessionGen
         _status.value = ConnectionStatus.Connecting("Initiating pairing on port $DEFAULT_PAIR_PORT...")
         try {
             val sslContext = KeyManagerHelper.getOrCreateSslContext(context, CLIENT_NAME)
             val socket = sslContext.socketFactory.createSocket() as SSLSocket
+            pairingSocket = socket
+            socket.soTimeout = 15_000
             socket.connect(InetSocketAddress(host, DEFAULT_PAIR_PORT), 5000)
             socket.startHandshake()
+            if (gen != sessionGen) { socket.close(); return@withContext }
 
             val peerCerts = socket.session.peerCertificates
             if (peerCerts.isEmpty() || peerCerts[0] !is X509Certificate) {
@@ -347,9 +359,10 @@ class AndroidTvRemoteV2Client(
 
             // TV is now displaying the 6-character PIN!
             Log.i(TAG, "TV is now displaying the pairing PIN on-screen.")
-            _status.value = ConnectionStatus.NeedsPairing()
+            if (gen == sessionGen) _status.value = ConnectionStatus.NeedsPairing()
 
         } catch (e: Exception) {
+            if (gen != sessionGen) return@withContext
             Log.e(TAG, "Error during pairing initialization: ${e.message}", e)
             closePairingSocket()
             _status.value = ConnectionStatus.Error("Pairing initiation failed: ${e.localizedMessage}")
@@ -357,6 +370,8 @@ class AndroidTvRemoteV2Client(
     }
 
     override suspend fun finishPairing(pinCode: String): Unit = withContext(Dispatchers.IO) {
+        val gen = sessionGen
+        val host = activeHost
         val socket = pairingSocket
         val serverCert = pairingServerCert
         if (socket == null || serverCert == null) {
@@ -389,13 +404,16 @@ class AndroidTvRemoteV2Client(
                 throw IllegalStateException("Pairing failed, status: ${secretAck.status}")
             }
 
+            if (gen != sessionGen) return@withContext
             Log.i(TAG, "Pairing verified successfully!")
-            KeyManagerHelper.pinHostCertificate(context, activeHost, serverCert)
-            KeyManagerHelper.setHostPaired(context, activeHost, true)
+            KeyManagerHelper.pinHostCertificate(context, host, serverCert)
+            KeyManagerHelper.setHostPaired(context, host, true)
             closePairingSocket()
 
             // Immediate reconnect on Port 6466 with saved credentials in background session!
             delay(300)
+            if (gen != sessionGen) return@withContext
+            _status.value = ConnectionStatus.Connecting("Pairing approved; opening remote…")
             sessionJob?.cancel()
             sessionGen++
             sessionJob = scope.launch(Dispatchers.IO) {
@@ -403,6 +421,7 @@ class AndroidTvRemoteV2Client(
             }
 
         } catch (e: Exception) {
+            if (gen != sessionGen) return@withContext
             Log.e(TAG, "Failed to finish pairing: ${e.message}", e)
             closePairingSocket()
             _status.value = ConnectionStatus.Error("Incorrect PIN or pairing failed: ${e.localizedMessage}")
@@ -451,8 +470,7 @@ class AndroidTvRemoteV2Client(
                         }.build()
                     }.build()
                     sendRaw(reply)
-                    _status.value = ConnectionStatus.Connected(activeHost, activeDeviceName)
-                    Log.i(TAG, "Configured session with TV, marked as Connected: $activeDeviceName ($activeHost)")
+                    Log.i(TAG, "Configured session with TV: $activeDeviceName ($activeHost)")
                 }
 
                 msg.hasRemoteSetActive() -> {

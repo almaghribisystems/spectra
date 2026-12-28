@@ -27,6 +27,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - name: Validate launcher safe area
+        run: python3 scripts/check_launcher.py
       - name: Assemble debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Build debug Android App Bundle

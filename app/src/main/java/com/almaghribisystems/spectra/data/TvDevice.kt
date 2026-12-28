@@ -9,5 +9,6 @@ data class TvDevice(
     val verified: Boolean = false,
     val isTv: Boolean = false
 ) {
-    val baseUrl: String get() = "http://$host:$port"
+    val urlHost: String get() = if (host.contains(':')) "[$host]" else host
+    val baseUrl: String get() = "http://$urlHost:$port"
 }
