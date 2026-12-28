@@ -41,6 +41,11 @@ object KeyManagerHelper {
             .edit().putBoolean(KEY_PAIRED_PREFIX + host, paired).apply()
     }
 
+    fun forgetHost(context: Context, host: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .remove(KEY_PAIRED_PREFIX + host).remove(KEY_CERT_PIN_PREFIX + host).apply()
+    }
+
     fun pinHostCertificate(context: Context, host: String, certificate: X509Certificate) {
         val fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { b -> "%02X".format(b) }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_CERT_PIN_PREFIX + host, fingerprint).apply()

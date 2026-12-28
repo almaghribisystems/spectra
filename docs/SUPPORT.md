@@ -44,3 +44,7 @@ Model, firmware, region and network differences affect compatibility. Discovery 
 
 ## Report a problem
 Send the TV model, firmware/OS version, Android version, phone model, and a description of the issue to **almaghribisystems@gmail.com**. Do not send passwords, pairing codes, private keys or network credentials.
+
+## Saved connections
+
+Open a paired TV from Devices to reconnect. SPECTRA keeps its pairing on disk, distinguishes offline from connected, and retries while the app is open. Disconnect stops automatic reconnection without deleting the pairing. Forget removes the saved TV and local per-TV credentials. A TV that has changed IP address may need to be rediscovered and paired again. On Fire TV, revoke debugging authorization on the TV itself when you want to remove its trust in the app's shared ADB key.

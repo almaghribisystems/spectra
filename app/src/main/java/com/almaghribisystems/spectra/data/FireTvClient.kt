@@ -22,37 +22,43 @@ class FireTvClient(context: Context) {
         AdbKeyPair.read(privateKey, publicKey)
     }
     @Volatile private var connection: Dadb? = null
+    @Volatile private var connectedHost: String? = null
 
     suspend fun connect(host: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             requireLocalHost(host)
             disconnect()
             Dadb.create(host, 5555, keyPair,
-                connectTimeout = 10_000, socketTimeout = 60_000).also { connection = it }
+                connectTimeout = 10_000, socketTimeout = 10_000).also { connection = it }
+            // Verify an authorized shell, not just an open TCP socket.
+            connection!!.shell("echo SPECTRA")
+            connectedHost = host
             Unit
         }
     }
 
-    suspend fun keypress(key: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun keypress(host: String, key: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val code = keyCodes[key] ?: error("Unsupported Fire TV command.")
-            val adb = connection ?: error("Connect and approve SPECTRA on the Fire TV first.")
+            val code = keyCodes[key] ?: throw IllegalArgumentException("Unsupported Fire TV command.")
+            val adb = connection?.takeIf { connectedHost == host } ?: error("Connect and approve SPECTRA on the Fire TV first.")
             adb.shell("input keyevent $code")
             Unit
         }
     }
 
+    suspend fun checkConnection(host: String): Boolean = withContext(Dispatchers.IO) {
+        val adb = connection?.takeIf { connectedHost == host } ?: return@withContext false
+        runCatching { adb.shell("echo SPECTRA") }.isSuccess
+    }
+
     suspend fun disconnect() = withContext(Dispatchers.IO) {
         runCatching { connection?.close() }
         connection = null
+        connectedHost = null
     }
 
     private fun requireLocalHost(host: String) {
-        require(host.matches(Regex("^[0-9a-fA-F:.]+$"))) { "Use the TV numeric local IP address." }
-        val address = java.net.InetAddress.getByName(host)
-        require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) {
-            "For security, SPECTRA only connects to private local-network devices."
-        }
+        require(DeviceRegistry.isLocalHost(host)) { "Use the TV's numeric private-network IP address." }
     }
 
     private companion object {

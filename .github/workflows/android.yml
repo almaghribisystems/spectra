@@ -19,14 +19,45 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Restore stable debug signing key
-        uses: actions/cache@v4
+      # A debug signer is for testing, never for Play releases. A protected
+      # repository secret can preserve an existing debug signer without relying
+      # on the evictable Actions cache. Pull-request builds never use secrets.
+      - name: Restore cached development signing key
+        id: dev-signing-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: spectra-debug-signing-v1
+      - name: Prepare development signing key
+        env:
+          SPECTRA_DEBUG_KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.SPECTRA_DEBUG_KEYSTORE_B64 || '' }}
+        id: prepare-signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.android
+          if [ -n "${SPECTRA_DEBUG_KEYSTORE_B64}" ]; then
+            umask 077
+            printf '%s' "$SPECTRA_DEBUG_KEYSTORE_B64" | base64 --decode > ~/.android/debug.keystore
+            echo "cacheable=false" >> "$GITHUB_OUTPUT"
+          elif [ ! -s ~/.android/debug.keystore ]; then
+            echo "::warning::No existing debug signer was available. This development APK may require a clean install. Configure the protected SPECTRA_DEBUG_KEYSTORE_B64 secret for durable upgrade signing."
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -dname 'CN=Android Debug,O=Android,C=US' -storetype JKS -keyalg RSA -keysize 2048 -validity 10000
+            echo "cacheable=true" >> "$GITHUB_OUTPUT"
+          fi
+          chmod 600 ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+      - name: Save newly created development signer
+        if: github.ref == 'refs/heads/main' && steps.prepare-signing.outputs.cacheable == 'true' && steps.dev-signing-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
           path: ~/.android/debug.keystore
           key: spectra-debug-signing-v1
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - name: Validate launcher safe area
+        run: python3 scripts/check_launcher.py
       - name: Assemble debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Build debug Android App Bundle

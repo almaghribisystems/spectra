@@ -46,9 +46,10 @@ class RokuDiscovery(private val context: Context) {
                         val response = String(packet.data, 0, packet.length)
                         val location = Regex("(?im)^LOCATION:\\s*(https?://[^\\s]+)").find(response)
                             ?.groupValues?.getOrNull(1)
-                        val host = location?.let { runCatching { URL(it).host }.getOrNull() }
-                            ?: packet.address.hostAddress ?: continue
-                        val description = location?.let(::readDescription).orEmpty()
+                        val host = packet.address.hostAddress ?: continue
+                        if (!DeviceRegistry.isLocalHost(host)) continue
+                        val safeLocation = location?.takeIf { runCatching { URL(it).host.trim('[', ']') == host }.getOrDefault(false) }
+                        val description = safeLocation?.let(::readDescription).orEmpty()
                         val fingerprint = (response + " " + description).lowercase()
                         val server = Regex("(?im)^SERVER:\\s*(.+)$").find(response)?.groupValues?.get(1).orEmpty()
                         val manufacturer = tag(description, "manufacturer")
@@ -67,8 +68,9 @@ class RokuDiscovery(private val context: Context) {
                             "Roku" -> 8060
                             "Samsung" -> 8001
                             "LG" -> 3000
-                            "Google TV", "Fire TV" -> 8008
-                            else -> location?.let { runCatching { URL(it).port }.getOrDefault(-1) }?.takeIf { it > 0 } ?: 0
+                            "Google TV" -> 6466
+                            "Fire TV" -> 5555
+                            else -> safeLocation?.let { runCatching { URL(it).port }.getOrDefault(-1) }?.takeIf { it > 0 } ?: 0
                         }
                         val label = friendly.ifBlank { model.ifBlank { "$brand device" } }
                         val device = TvDevice(label, host, port, brand, model.takeIf { it.isNotBlank() }, false, brand in setOf("Samsung", "LG", "Google TV", "Fire TV"))
@@ -81,7 +83,7 @@ class RokuDiscovery(private val context: Context) {
         } finally {
             if (multicastAcquired && multicast.isHeld) runCatching { multicast.release() }
         }
-        found.values.toList()
+        synchronized(found) { found.values.toList() }
     }
 
 
@@ -153,7 +155,7 @@ class RokuDiscovery(private val context: Context) {
                         override fun onServiceResolved(info: NsdServiceInfo) {
                             try {
                                 val host = info.host?.hostAddress
-                                if (!host.isNullOrBlank()) {
+                                if (!host.isNullOrBlank() && DeviceRegistry.isLocalHost(host)) {
                                     val brand = when {
                                         type.contains("webos") -> "LG"
                                         type.contains("samsung") -> "Samsung"
@@ -163,8 +165,8 @@ class RokuDiscovery(private val context: Context) {
                                         else -> "Unknown"
                                     }
                                     val port = when (brand) {
-                                        "Samsung" -> 8001
-                                        "LG" -> 3000
+                                        "Samsung" -> info.port.takeIf { it == 8001 || it == 8002 } ?: 8002
+                                        "LG" -> info.port.takeIf { it == 3000 || it == 3001 } ?: 3001
                                         "Google TV" -> 6466
                                         else -> info.port
                                     }
@@ -193,8 +195,8 @@ class RokuDiscovery(private val context: Context) {
     private fun readDescription(location: String): String = runCatching {
         val target = URL(location)
         require(target.protocol == "http" || target.protocol == "https") { "Unsupported discovery URL scheme." }
-        require(target.host.matches(Regex("^[0-9a-fA-F:.]+$"))) { "Discovery URL must use a numeric local address." }
-        val address = InetAddress.getByName(target.host)
+        require(DeviceRegistry.isLocalHost(target.host.trim('[', ']'))) { "Discovery URL must use a numeric local address." }
+        val address = InetAddress.getByName(target.host.trim('[', ']'))
         require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) {
             "Discovery URL points outside the local network."
         }
@@ -205,7 +207,7 @@ class RokuDiscovery(private val context: Context) {
         connection.requestMethod = "GET"
         try {
             check(connection.responseCode in 200..299) { "Device description request was rejected." }
-            connection.inputStream.bufferedReader().use { it.readText().take(128_000) }
+            connection.inputStream.bufferedReader().use { reader -> val buffer = CharArray(128_000); var total = 0; while (total < buffer.size) { val count = reader.read(buffer, total, buffer.size - total); if (count <= 0) break; total += count }; String(buffer, 0, total) }
         } finally {
             connection.disconnect()
         }
