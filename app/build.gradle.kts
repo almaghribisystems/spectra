@@ -45,6 +45,25 @@ val generateManropeFont by tasks.registering {
 android.sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/res/fontassets"))
 tasks.named("preBuild").configure { dependsOn(generateManropeFont) }
 
+// Decode owner-provided brand artwork at build time, not on the device.
+val generateSpectraBrandArt by tasks.registering {
+    val source = layout.projectDirectory.dir("src/main/brandassets")
+    val output = layout.buildDirectory.dir("generated/res/brandassets")
+    val names = listOf("spectra_brand_icon", "spectra_adaptive_icon")
+    inputs.files(names.map { source.file("$it.webp.base64").asFile })
+    outputs.dir(output)
+    doLast {
+        val drawableDir = output.get().dir("drawable-nodpi").asFile
+        drawableDir.mkdirs()
+        names.forEach { name ->
+            val encoded = source.file("$name.webp.base64").asFile.readText()
+            File(drawableDir, "$name.webp").writeBytes(Base64.getMimeDecoder().decode(encoded))
+        }
+    }
+}
+android.sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/res/brandassets"))
+tasks.named("preBuild").configure { dependsOn(generateSpectraBrandArt) }
+
 protobuf {
     protoc { artifact = "com.google.protobuf:protoc:3.25.5" }
     generateProtoTasks {
