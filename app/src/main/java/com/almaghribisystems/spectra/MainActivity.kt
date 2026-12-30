@@ -16,10 +16,22 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.CoroutineStart
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,7 +74,7 @@ import kotlinx.coroutines.isActive
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SpectraApp(lifecycle) }
+        setContent { SpectraApp(lifecycle, onExit = { finish() }) }
     }
 }
 
@@ -106,7 +118,7 @@ private fun savePairedDevices(preferences: android.content.SharedPreferences, de
 }
 
 @Composable
-private fun SpectraApp(lifecycle: Lifecycle) {
+private fun SpectraApp(lifecycle: Lifecycle, onExit: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("spectra_local", android.content.Context.MODE_PRIVATE) }
     var page by remember { mutableStateOf(Page.Remote) }
@@ -132,6 +144,7 @@ private fun SpectraApp(lifecycle: Lifecycle) {
     val vendorClient = remember(context) { VendorTvClient(context) }
     val googleTvClient = remember(context, scope) { AndroidTvRemoteV2Client(context, scope) }
     val googleTvStatus by googleTvClient.status.collectAsState()
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     var showGooglePin by remember { mutableStateOf(false) }
     var googlePin by remember { mutableStateOf("") }
     val sessionLock = remember { Mutex() }
@@ -324,34 +337,50 @@ private fun SpectraApp(lifecycle: Lifecycle) {
         }
     }
 
-    fun sendKey(key: String) {
+    fun sendKey(key: String, repeating: Boolean) {
         val target = selected ?: return
-        if (!connected || connecting || queuedCommands >= 8) return
+        if (page != Page.Remote || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            showGooglePin || forgetTarget != null || !connected || connecting || queuedCommands >= 8) return
+        // Repeats never queue behind a slow transport or reconnect. A single already
+        // dispatched command may finish, but release cannot leave a repeat backlog.
+        if (repeating && (key !in REPEAT_SAFE_KEYS || queuedCommands != 0)) return
         val sessionAttempt = attempt
         queuedCommands++
-        scope.launch {
+        scope.launch(start = if (repeating) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT) {
             try {
-                sessionLock.withLock {
-                    if (attempt != sessionAttempt || selected?.let { DeviceRegistry.same(it, target) } != true || !connected)
-                        return@withLock
+                suspend fun dispatch() {
+                    if (attempt != sessionAttempt || selected?.let { DeviceRegistry.same(it, target) } != true ||
+                        !connected || connecting || page != Page.Remote || showGooglePin || forgetTarget != null ||
+                        !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
                     val result = when (target.brand) {
-                    "Roku" -> client.keypress(target, key)
-                    "Fire TV" -> fireClient.keypress(target.host, key)
-                    "Samsung", "LG" -> vendorClient.keypress(target, key)
-                    "Google TV" -> {
-                        val mapped = googleRemoteKey(key)
-                        if (mapped == null) Result.failure(IllegalArgumentException("Unsupported Google TV command."))
-                        else if ((googleTvClient.status.value as? ConnectionStatus.Connected)?.host != target.host)
-                            Result.failure(IllegalStateException("Google TV is disconnected."))
-                        else { googleTvClient.sendKey(mapped); Result.success(Unit) }
+                        "Roku" -> client.keypress(target, key)
+                        "Fire TV" -> fireClient.keypress(target.host, key)
+                        "Samsung", "LG" -> vendorClient.keypress(target, key)
+                        "Google TV" -> {
+                            val mapped = googleRemoteKey(key)
+                            if (mapped == null) Result.failure(IllegalArgumentException("Unsupported Google TV command."))
+                            else if ((googleTvClient.status.value as? ConnectionStatus.Connected)?.host != target.host)
+                                Result.failure(IllegalStateException("Google TV is disconnected."))
+                            else {
+                                if (repeating) {
+                                    if (!googleTvClient.trySendRepeatKey(mapped)) return
+                                } else googleTvClient.sendKey(mapped)
+                                Result.success(Unit)
+                            }
+                        }
+                        else -> Result.failure(IllegalArgumentException("Unsupported device."))
                     }
-                    else -> Result.failure(IllegalArgumentException("Unsupported device."))
+                    if (sessionAttempt != attempt) return
+                    result.onSuccess { if (!scanning) status = "Connected · ${target.name}" }.onFailure { error ->
+                        status = error.message ?: "Command failed."
+                        if (error !is IllegalArgumentException) connected = false
+                    }
                 }
-                if (sessionAttempt != attempt) return@withLock
-                result.onSuccess { if (!scanning) status = "Connected · ${target.name}" }.onFailure { error ->
-                    status = error.message ?: "Command failed."
-                    if (error !is IllegalArgumentException) connected = false
-                }
+                if (repeating) {
+                    if (!sessionLock.tryLock()) return@launch
+                    try { dispatch() } finally { sessionLock.unlock() }
+                } else {
+                    sessionLock.withLock { dispatch() }
                 }
             } finally { queuedCommands-- }
         }
@@ -360,33 +389,51 @@ private fun SpectraApp(lifecycle: Lifecycle) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shape = RoundedCornerShape(30.dp),
-                    tonalElevation = 10.dp,
-                    shadowElevation = 12.dp,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)
+                Box(
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                NavigationBar(
-                    containerColor = Color.Transparent,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.navigationBarsPadding().heightIn(min = 72.dp)
-                ) {
-                    Page.entries.forEach { item ->
-                        NavigationBarItem(
-                            selected = page == item,
-                            onClick = { page = item },
-                            icon = { Icon(when(item) {
-                                Page.Remote -> Icons.Rounded.Gamepad
-                                Page.Devices -> Icons.Rounded.Tv
-                                Page.ScreenShare -> Icons.Rounded.ScreenShare
-                                Page.Settings -> Icons.Rounded.Settings
-                            }, contentDescription = item.name) },
-                            label = { Text(when (item) { Page.ScreenShare -> "Cast"; else -> item.name }, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        )
+                    val colors = MaterialTheme.colorScheme
+                    Surface(
+                        color = colors.surface.copy(alpha = 0.93f),
+                        contentColor = colors.onSurface,
+                        shape = RoundedCornerShape(40.dp),
+                        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.8f)),
+                        shadowElevation = 12.dp,
+                        modifier = Modifier.widthIn(max = 500.dp).fillMaxWidth()
+                    ) {
+                        NavigationBar(
+                            containerColor = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                            modifier = Modifier.background(Brush.verticalGradient(listOf(
+                                colors.onSurface.copy(alpha = 0.08f), colors.surface.copy(alpha = 0.18f),
+                                colors.background.copy(alpha = 0.12f)
+                            ))).heightIn(min = 74.dp)
+                        ) {
+                            Page.entries.forEach { item ->
+                                val label = if (item == Page.ScreenShare) "Cast" else item.name
+                                NavigationBarItem(
+                                    selected = page == item,
+                                    onClick = { page = item },
+                                    icon = { Icon(when (item) {
+                                        Page.Remote -> Icons.Rounded.Gamepad
+                                        Page.Devices -> Icons.Rounded.Tv
+                                        Page.ScreenShare -> Icons.Rounded.ScreenShare
+                                        Page.Settings -> Icons.Rounded.Settings
+                                    }, contentDescription = null, modifier = Modifier.size(24.dp)) },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = colors.onPrimaryContainer,
+                                        selectedTextColor = colors.primary,
+                                        indicatorColor = colors.primaryContainer,
+                                        unselectedIconColor = colors.onSurfaceVariant,
+                                        unselectedTextColor = colors.secondary
+                                    )
+                                )
+                            }
+                        }
                     }
-                }
                 }
             }
         ) { padding ->
@@ -402,17 +449,17 @@ private fun SpectraApp(lifecycle: Lifecycle) {
                         Text("SPECTRA", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.6.sp)
                         Text("CONTROL BEYOND LIMITS", fontSize = 9.sp, letterSpacing = 2.0.sp, color = MaterialTheme.colorScheme.secondary)
                     }
-                    Box(
-                        Modifier.align(Alignment.CenterEnd).size(38.dp)
-                            .background(MaterialTheme.colorScheme.surface, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Wifi, contentDescription = if (connected) "TV connected" else "TV not connected", tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
+                    TextButton(onClick = onExit, modifier = Modifier.align(Alignment.CenterEnd),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.ExitToApp, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Text("Exit", fontSize = 10.sp, textAlign = TextAlign.Center)
+                        }
                     }
                 }
                 Crossfade(targetState = page, label = "spectra-page-transition") { activePage ->
                 when (activePage) {
-                    Page.Remote -> RemotePage(selected, status, connecting, connected,
+                    Page.Remote -> RemotePage(selected, status, connecting, connected && page == Page.Remote && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !showGooglePin && forgetTarget == null,
                         onKey = ::sendKey, onRetry = { selected?.let(::openDevice) },
                         onDisconnect = ::disconnectSelected, onFind = { page = Page.Devices },
                         onRePair = { selected?.let { device ->
@@ -476,275 +523,253 @@ private fun SpectraApp(lifecycle: Lifecycle) {
     }
 }
 
+private val REPEAT_SAFE_KEYS = setOf(
+    "Up", "Down", "Left", "Right", "VolumeUp", "VolumeDown", "ChannelUp", "ChannelDown", "Rev", "Fwd"
+)
+private const val REPEAT_INTERVAL_MS = 220L
+private const val MAX_HOLD_REPEATS = 30
+
 @Composable
 private fun RemotePage(device: TvDevice?, status: String, busy: Boolean, connected: Boolean,
-                       onKey: (String) -> Unit, onRetry: () -> Unit, onDisconnect: () -> Unit,
+                       onKey: (String, Boolean) -> Unit, onRetry: () -> Unit, onDisconnect: () -> Unit,
                        onFind: () -> Unit, onRePair: () -> Unit) {
     var showNumberPad by remember { mutableStateOf(false) }
+    val enabled = connected && !busy
+    val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("TV REMOTE", fontSize = 10.sp, letterSpacing = 2.2.sp, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(5.dp))
-        Text(device?.name ?: "No TV connected", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
-        if (connected) {
-            Text("Connected · ready to control", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
-        } else if (device != null) {
-            Text(if (busy) "Connecting…" else if (device.verified) "Paired · offline" else "Not paired", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("TV REMOTE", fontSize = 10.sp, letterSpacing = 2.2.sp, color = colors.primary, textAlign = TextAlign.Center)
+            Text(device?.name ?: "No TV connected", color = colors.onSurface, fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Text(if (connected) "Connected · Ready to control" else if (busy) "Connecting…" else if (device?.verified == true) "Paired · Offline" else "Not paired",
+                color = if (connected) colors.primary else colors.secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
         }
-        if (device != null && !connected) Text(status, color = MaterialTheme.colorScheme.secondary,
-            fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Spacer(Modifier.height(16.dp))
-
         if (device == null) {
-            Text("Your remote is ready.", fontSize = 23.sp, fontWeight = FontWeight.Medium)
-            Text("Find a television on your Wi-Fi network to begin pairing.", color = MaterialTheme.colorScheme.secondary)
-            Button(onClick = onFind) { Text("Find TVs") }
+            Surface(shape = RoundedCornerShape(24.dp), color = colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(40.dp), tint = colors.primary)
+                    Text("Your remote is ready", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                    Text("Find a television on your Wi-Fi network to begin pairing.", color = colors.secondary, textAlign = TextAlign.Center)
+                    Button(onClick = onFind, modifier = Modifier.fillMaxWidth()) { Text("Find TVs", textAlign = TextAlign.Center) }
+                }
+            }
         } else {
+            if (!connected) Text(status, color = colors.secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
             Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
                 if (!connected && !busy) TextButton(onClick = onRetry) { Text("Retry") }
                 if (!connected && !busy && device.verified && device.brand in setOf("Samsung", "LG", "Google TV"))
                     TextButton(onClick = onRePair) { Text("Re-pair") }
                 TextButton(onClick = onDisconnect, enabled = !busy || device.brand == "Google TV") { Text("Disconnect") }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             val supportsVolume = device.isTv || device.brand in setOf("Fire TV", "Samsung", "LG", "Google TV")
             val supportsChannels = device.brand != "Fire TV" && (device.isTv || device.brand in setOf("Samsung", "LG", "Google TV"))
-
-            // Familiar top row: power, home and back are separated from navigation.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RemoteButton("Power", "PowerOff", onKey, connected && !busy,
-                    modifier = Modifier.weight(1f), buttonHeight = 50.dp, pill = true)
-                RemoteButton("Home", "Home", onKey, connected && !busy,
-                    modifier = Modifier.weight(1f), buttonHeight = 50.dp, pill = true)
-                RemoteButton("Back", "Back", onKey, connected && !busy,
-                    modifier = Modifier.weight(1f), buttonHeight = 50.dp, pill = true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RemoteButton("Power", "PowerOff", onKey, enabled, Modifier.weight(1f), buttonHeight = 62.dp)
+                RemoteButton("Home", "Home", onKey, enabled, Modifier.weight(1f), buttonHeight = 62.dp)
+                RemoteButton("Back", "Back", onKey, enabled, Modifier.weight(1f), buttonHeight = 62.dp)
             }
 
-            Spacer(Modifier.height(22.dp))
-
-            // Main navigation is the largest, easiest-to-reach control.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (supportsVolume) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("VOLUME", fontSize = 9.sp, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.secondary)
-                        RemoteButton("＋", "VolumeUp", onKey, connected && !busy,
-                            buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
-                        RemoteButton("Mute", "VolumeMute", onKey, connected && !busy,
-                            buttonWidth = 58.dp, buttonHeight = 54.dp, pill = true)
-                        RemoteButton("－", "VolumeDown", onKey, connected && !busy,
-                            buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
+            Surface(shape = CircleShape, color = colors.surfaceVariant,
+                border = BorderStroke(1.dp, colors.outline), modifier = Modifier.widthIn(max = 246.dp).fillMaxWidth().aspectRatio(1f)) {
+                Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RemoteButton("Up", "Up", onKey, enabled, Modifier.weight(1f).width(68.dp), compact = true, flexibleHeight = true)
+                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RemoteButton("Left", "Left", onKey, enabled, Modifier.weight(1f).fillMaxHeight(), compact = true, flexibleHeight = true)
+                        RemoteButton("OK", "Select", onKey, enabled, Modifier.weight(1f).fillMaxHeight(), compact = true, flexibleHeight = true, primary = true)
+                        RemoteButton("Right", "Right", onKey, enabled, Modifier.weight(1f).fillMaxHeight(), compact = true, flexibleHeight = true)
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
+                    RemoteButton("Down", "Down", onKey, enabled, Modifier.weight(1f).width(68.dp), compact = true, flexibleHeight = true)
                 }
+            }
 
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.weight(3f).aspectRatio(1f)
-                ) {
-                    Column(
-                        Modifier.fillMaxSize().padding(3.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        RemoteButton("↑", "Up", onKey, connected && !busy,
-                            modifier = Modifier.weight(1f).width(52.dp), buttonWidth = 52.dp, buttonHeight = 48.dp, flexibleHeight = true)
-                        Row(
-                            Modifier.fillMaxWidth().weight(1f),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RemoteButton("←", "Left", onKey, connected && !busy,
-                                modifier = Modifier.weight(1f).fillMaxHeight(), buttonWidth = 48.dp, buttonHeight = 48.dp, flexibleHeight = true)
-                            Surface(
-                                shape = CircleShape,
-                                color = if (connected && !busy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.weight(1f).fillMaxHeight().padding(2.dp),
-                                onClick = { onKey("Select") },
-                                enabled = connected && !busy
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("OK", color = if (connected && !busy) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                }
-                            }
-                            RemoteButton("→", "Right", onKey, connected && !busy,
-                                modifier = Modifier.weight(1f).fillMaxHeight(), buttonWidth = 48.dp, buttonHeight = 48.dp, flexibleHeight = true)
+            if (supportsVolume || supportsChannels) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
+                    if (supportsVolume) Surface(shape = RoundedCornerShape(22.dp), color = colors.surface, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("VOLUME", fontSize = 10.sp, letterSpacing = 1.2.sp, color = colors.secondary, textAlign = TextAlign.Center)
+                            RelativeVolumeControl(enabled, onKey)
+                            RemoteButton("Mute", "VolumeMute", onKey, enabled, Modifier.fillMaxWidth(), buttonHeight = 52.dp)
                         }
-                        RemoteButton("↓", "Down", onKey, connected && !busy,
-                            modifier = Modifier.weight(1f).width(52.dp), buttonWidth = 52.dp, buttonHeight = 48.dp, flexibleHeight = true)
                     }
-                }
-
-                if (supportsChannels) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("CHANNEL", fontSize = 9.sp, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.secondary)
-                        RemoteButton("CH ＋", "ChannelUp", onKey, connected && !busy,
-                            buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
-                        RemoteButton("CH －", "ChannelDown", onKey, connected && !busy,
-                            buttonWidth = 58.dp, buttonHeight = 62.dp, pill = true)
+                    if (supportsChannels) Surface(shape = RoundedCornerShape(22.dp), color = colors.surface, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        Column(Modifier.fillMaxHeight().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                            Text("CHANNEL", fontSize = 10.sp, letterSpacing = 1.2.sp, color = colors.secondary, textAlign = TextAlign.Center)
+                            RemoteButton("CH +", "ChannelUp", onKey, enabled, Modifier.fillMaxWidth(), buttonHeight = 58.dp)
+                            Text("Hold to repeat", fontSize = 10.sp, color = colors.secondary, textAlign = TextAlign.Center)
+                            RemoteButton("CH −", "ChannelDown", onKey, enabled, Modifier.fillMaxWidth(), buttonHeight = 58.dp)
+                        }
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
-
-            // Transport controls use wide targets instead of tiny circular buttons.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                RemoteButton("Rewind", "Rev", onKey, connected && !busy,
-                    modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
-                RemoteButton("Play", "Play", onKey, connected && !busy,
-                    modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
-                RemoteButton("Forward", "Fwd", onKey, connected && !busy,
-                    modifier = Modifier.weight(1f), buttonHeight = 54.dp, pill = true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RemoteButton("Rewind", "Rev", onKey, enabled, Modifier.weight(1f), buttonHeight = 60.dp)
+                RemoteButton("Play", "Play", onKey, enabled, Modifier.weight(1f), buttonHeight = 60.dp)
+                RemoteButton("Forward", "Fwd", onKey, enabled, Modifier.weight(1f), buttonHeight = 60.dp)
             }
-
             if (device.isTv && device.brand in setOf("Roku", "Samsung", "LG", "Google TV")) {
-                Spacer(Modifier.height(18.dp))
-                Text("INPUT SOURCE", fontSize = 9.sp, letterSpacing = 1.5.sp, color = MaterialTheme.colorScheme.secondary)
-                Spacer(Modifier.height(8.dp))
+                Text("INPUT SOURCE", fontSize = 10.sp, letterSpacing = 1.2.sp, color = colors.secondary, textAlign = TextAlign.Center)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RemoteButton(if (device.brand == "Google TV") "Input" else "TV", "InputTuner", onKey, connected && !busy,
-                        modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
+                    RemoteButton(if (device.brand == "Google TV") "Input" else "TV", "InputTuner", onKey, enabled, Modifier.weight(1f), buttonHeight = 60.dp)
                     if (device.brand != "Google TV") {
-                    RemoteButton("HDMI 1", "InputHDMI1", onKey, connected && !busy,
-                        modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
-                    RemoteButton("HDMI 2", "InputHDMI2", onKey, connected && !busy,
-                        modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
+                        RemoteButton("HDMI 1", "InputHDMI1", onKey, enabled, Modifier.weight(1f), buttonHeight = 60.dp)
+                        RemoteButton("HDMI 2", "InputHDMI2", onKey, enabled, Modifier.weight(1f), buttonHeight = 60.dp)
                     }
                 }
             }
-
-            Spacer(Modifier.height(14.dp))
             TextButton(onClick = { showNumberPad = !showNumberPad }) {
                 Icon(Icons.Rounded.Dialpad, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (showNumberPad) "Hide number pad" else "Show number pad")
+                Text(if (showNumberPad) "Hide number pad" else "Show number pad", textAlign = TextAlign.Center)
                 Spacer(Modifier.width(4.dp))
-                Icon(
-                    if (showNumberPad) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
+                Icon(if (showNumberPad) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
             }
             if (showNumberPad) {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0)).forEach { digitRow ->
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9)).forEach { digitRow ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            digitRow.forEach { digit ->
-                                RemoteButton(digit.toString(), "Lit_$digit", onKey, connected && !busy,
-                                    modifier = Modifier.weight(1f), buttonHeight = 48.dp, pill = true)
-                            }
-                            if (digitRow.size == 1) Spacer(Modifier.weight(2f))
+                            digitRow.forEach { digit -> RemoteButton(digit.toString(), "Lit_$digit", onKey, enabled, Modifier.weight(1f), buttonHeight = 52.dp) }
                         }
                     }
-                    RemoteButton("Search", "Search", onKey, connected && !busy,
-                        modifier = Modifier.fillMaxWidth(), buttonHeight = 48.dp, pill = true)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Spacer(Modifier.weight(1f))
+                        RemoteButton("0", "Lit_0", onKey, enabled, Modifier.weight(1f), buttonHeight = 52.dp)
+                        Spacer(Modifier.weight(1f))
+                    }
+                    RemoteButton("Search", "Search", onKey, enabled, Modifier.fillMaxWidth(), buttonHeight = 60.dp)
                 }
             }
         }
-
-        Spacer(Modifier.height(12.dp))
-        if (device == null || connected) Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
-        Spacer(Modifier.height(8.dp))
+        if (device == null || connected) Text(status, color = colors.secondary, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
 }
 
+/** Relative up/down gesture; never pretend a remote command exposes the actual TV volume. */
 @Composable
-private fun RemoteButton(
-    label: String,
-    key: String,
-    onKey: (String) -> Unit,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    buttonWidth: androidx.compose.ui.unit.Dp = 58.dp,
-    buttonHeight: androidx.compose.ui.unit.Dp = 58.dp,
-    pill: Boolean = false,
-    flexibleHeight: Boolean = false
-) {
-    val repeatWhileHeld = key in setOf(
-        "Up", "Down", "Left", "Right",
-        "VolumeUp", "VolumeDown",
-        "ChannelUp", "ChannelDown",
-        "Rev", "Fwd"
-    )
-    val scope = rememberCoroutineScope()
-    val currentKeyHandler by rememberUpdatedState(onKey)
-    FilledTonalButton(
-        onClick = { currentKeyHandler(key) },
-        enabled = enabled,
-        modifier = modifier
-            .padding(2.dp)
-            .then(if (flexibleHeight) Modifier else if (modifier == Modifier) Modifier.size(buttonWidth, buttonHeight) else Modifier.height(buttonHeight))
-            .then(if (repeatWhileHeld && enabled) Modifier.pointerInput(key, enabled) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val repeatJob = scope.launch {
-                        delay(420)
-                        while (isActive) {
-                            currentKeyHandler(key)
-                            delay(180)
+private fun RelativeVolumeControl(enabled: Boolean, onKey: (String, Boolean) -> Unit) {
+    val handler by rememberUpdatedState(onKey)
+    val colors = MaterialTheme.colorScheme
+    var dragPosition by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(enabled) { if (!enabled) dragPosition = 0f }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        RemoteButton("Up", "VolumeUp", onKey, enabled, Modifier.fillMaxWidth(), buttonHeight = 50.dp)
+        Box(
+            Modifier.size(width = 66.dp, height = 96.dp)
+                .semantics {
+                    contentDescription = "Relative volume control"
+                    stateDescription = "TV volume level unavailable; swipe up or down to adjust"
+                    if (enabled) customActions = listOf(
+                        CustomAccessibilityAction("Volume up") { handler("VolumeUp", false); true },
+                        CustomAccessibilityAction("Volume down") { handler("VolumeDown", false); true }
+                    )
+                }
+                .then(if (enabled) Modifier.pointerInput(Unit) {
+                    var distance = 0f
+                    var lastStep = 0L
+                    var steps = 0
+                    val threshold = 22.dp.toPx()
+                    detectVerticalDragGestures(
+                        onDragStart = { distance = 0f; lastStep = 0; steps = 0; dragPosition = 0f },
+                        onDragEnd = { dragPosition = 0f },
+                        onDragCancel = { dragPosition = 0f }
+                    ) { change, delta ->
+                        change.consume()
+                        distance += delta
+                        dragPosition = (dragPosition + delta / (threshold * 2)).coerceIn(-1f, 1f)
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (kotlin.math.abs(distance) >= threshold && steps < MAX_HOLD_REPEATS && now - lastStep >= REPEAT_INTERVAL_MS) {
+                            handler(if (distance < 0) "VolumeUp" else "VolumeDown", true)
+                            distance = 0f
+                            lastStep = now
+                            steps++
                         }
                     }
-                    try { waitForUpOrCancellation(pass = PointerEventPass.Initial) }
-                    finally { repeatJob.cancel() }
-                }
-            } else Modifier),
-        shape = if (pill) RoundedCornerShape(17.dp) else CircleShape,
-        contentPadding = PaddingValues(horizontal = if (pill) 7.dp else 0.dp, vertical = 0.dp)
-    ) {
-        val icon = when (key) {
-            "Up" -> Icons.Rounded.KeyboardArrowUp
-            "Down" -> Icons.Rounded.KeyboardArrowDown
-            "Left" -> Icons.Rounded.KeyboardArrowLeft
-            "Right" -> Icons.Rounded.KeyboardArrowRight
-            "Home" -> Icons.Rounded.Home
-            "Back" -> Icons.Rounded.ArrowBack
-            "Info" -> Icons.Rounded.Info
-            "VolumeUp" -> Icons.Rounded.VolumeUp
-            "VolumeDown" -> Icons.Rounded.VolumeDown
-            "VolumeMute" -> Icons.Rounded.VolumeOff
-            "Play" -> Icons.Rounded.PlayArrow
-            "Pause" -> Icons.Rounded.Pause
-            "Rev" -> Icons.Rounded.FastRewind
-            "Fwd" -> Icons.Rounded.FastForward
-            "PowerOff" -> Icons.Rounded.PowerSettingsNew
-            "Search" -> Icons.Rounded.Search
-            "InputTuner", "InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4" -> Icons.Rounded.Tv
-            else -> null
-        }
-        if (pill) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
-                Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                } else Modifier), contentAlignment = Alignment.Center
+        ) {
+            Box(Modifier.size(width = 8.dp, height = 88.dp).background(colors.outline, RoundedCornerShape(8.dp)))
+            Box(Modifier.offset(y = (dragPosition * 25).dp).size(width = 48.dp, height = 26.dp)
+                .background(if (enabled) colors.primary else colors.surfaceVariant, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
+                Text("↕", color = if (enabled) colors.onPrimary else colors.secondary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
-        } else if (icon != null) {
-            Icon(icon, contentDescription = key, modifier = Modifier.size(25.dp))
-        } else {
-            Text(label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        }
+        RemoteButton("Down", "VolumeDown", onKey, enabled, Modifier.fillMaxWidth(), buttonHeight = 50.dp)
+        Text("Swipe or hold to adjust", color = colors.secondary, fontSize = 10.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RemoteButton(
+    label: String, key: String, onKey: (String, Boolean) -> Unit, enabled: Boolean,
+    modifier: Modifier = Modifier, buttonHeight: androidx.compose.ui.unit.Dp = 58.dp,
+    compact: Boolean = false, flexibleHeight: Boolean = false, primary: Boolean = false
+) {
+    val colors = MaterialTheme.colorScheme
+    val repeatWhileHeld = key in REPEAT_SAFE_KEYS
+    val currentKeyHandler by rememberUpdatedState(onKey)
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    var holding by remember { mutableStateOf(false) }
+    // combinedClickable suppresses the release click after a recognized long press.
+    // No independent repeat job survives a release, cancelled press, disable or disposal.
+    LaunchedEffect(pressed, holding, enabled, key) {
+        if (!pressed || !enabled) { holding = false; return@LaunchedEffect }
+        if (!holding || !repeatWhileHeld) return@LaunchedEffect
+        repeat(MAX_HOLD_REPEATS - 1) {
+            delay(REPEAT_INTERVAL_MS)
+            if (!pressed || !enabled) return@LaunchedEffect
+            currentKeyHandler(key, true)
+        }
+    }
+    val icon = when (key) {
+        "Up" -> Icons.Rounded.KeyboardArrowUp
+        "Down" -> Icons.Rounded.KeyboardArrowDown
+        "Left" -> Icons.Rounded.KeyboardArrowLeft
+        "Right" -> Icons.Rounded.KeyboardArrowRight
+        "Home" -> Icons.Rounded.Home
+        "Back" -> Icons.Rounded.ArrowBack
+        "Info" -> Icons.Rounded.Info
+        "VolumeUp" -> Icons.Rounded.VolumeUp
+        "VolumeDown" -> Icons.Rounded.VolumeDown
+        "VolumeMute" -> Icons.Rounded.VolumeOff
+        "Play" -> Icons.Rounded.PlayArrow
+        "Pause" -> Icons.Rounded.Pause
+        "Rev" -> Icons.Rounded.FastRewind
+        "Fwd" -> Icons.Rounded.FastForward
+        "PowerOff" -> Icons.Rounded.PowerSettingsNew
+        "Search" -> Icons.Rounded.Search
+        "InputTuner", "InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4" -> Icons.Rounded.Tv
+        else -> null
+    }
+    Surface(
+        modifier = modifier.then(if (flexibleHeight) Modifier else Modifier.height(buttonHeight)),
+        shape = if (compact) CircleShape else RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, if (pressed && enabled) colors.primary else colors.outline.copy(alpha = 0.72f)),
+        color = if (!enabled) colors.surface.copy(alpha = 0.65f) else if (primary) colors.primary else colors.surfaceVariant,
+        contentColor = if (!enabled) colors.onSurfaceVariant.copy(alpha = 0.6f) else if (primary) colors.onPrimary else colors.onSurface
+    ) {
+        Box(Modifier.fillMaxSize().then(if (compact && icon != null) Modifier.semantics { contentDescription = label } else Modifier)
+            .combinedClickable(
+                interactionSource = interactions, indication = LocalIndication.current, enabled = enabled, role = Role.Button,
+                onLongClickLabel = if (repeatWhileHeld) "Repeat $label" else null,
+                onLongClick = if (repeatWhileHeld) ({
+                    currentKeyHandler(key, true)
+                    if (pressed) holding = true
+                }) else null,
+                onClick = { currentKeyHandler(key, false) }
+            ).padding(3.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(if (compact) 28.dp else 21.dp)) }
+                if (!compact || icon == null) Text(label, fontSize = if (compact) 17.sp else if (icon == null) 17.sp else 11.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            }
         }
     }
 }
@@ -943,14 +968,10 @@ private fun ScreenSharePage() {
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.ScreenShare, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Start screen sharing")
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.ScreenShare, contentDescription = null, modifier = Modifier.size(24.dp))
+                        Text("Start screen sharing", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                     }
                 }
                 OutlinedButton(
@@ -958,14 +979,10 @@ private fun ScreenSharePage() {
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.StopCircle, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Disconnect screen sharing")
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(24.dp))
+                        Text("Disconnect screen sharing", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                     }
                 }
             }
