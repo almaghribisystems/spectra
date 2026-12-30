@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -115,6 +116,7 @@ class AndroidTvRemoteV2Client(
 
     private var sessionJob: Job? = null
     private var sendChannel = Channel<RemoteMessage>(64)
+    @Volatile private var repeatChannel = Channel<RemoteMessage>(Channel.RENDEZVOUS)
     private var sendJob: Job? = null
     private var imeCounter = 0
     private var fieldCounter = 0
@@ -226,9 +228,18 @@ class AndroidTvRemoteV2Client(
             // Outbound message queue processed on Dispatchers.IO to guarantee FIFO and avoid NetworkOnMainThreadException
             sendJob?.cancel()
             val channel = Channel<RemoteMessage>(64)
+            val repeats = Channel<RemoteMessage>(Channel.RENDEZVOUS)
+            repeatChannel.close()
             sendChannel = channel
+            repeatChannel = repeats
             sendJob = scope.launch(Dispatchers.IO) {
-                for (msg in channel) {
+                while (isActive) {
+                    // Ordered protocol/tap traffic is preferred. Repeat traffic has no
+                    // pending buffer: trySend succeeds only when this writer is waiting.
+                    val msg = select<RemoteMessage?> {
+                        channel.onReceiveCatching { it.getOrNull() }
+                        repeats.onReceiveCatching { it.getOrNull() }
+                    } ?: break
                     val out = remoteOut ?: break
                     try {
                         synchronized(sendLock) {
@@ -608,6 +619,21 @@ class AndroidTvRemoteV2Client(
         sendChannel.trySend(msg)
     }
 
+    /** A bounded UI hold may offer an ordinary short key only to an idle sender. */
+    fun trySendRepeatKey(key: RemoteKey): Boolean {
+        if (key !in setOf(RemoteKey.DPAD_UP, RemoteKey.DPAD_DOWN, RemoteKey.DPAD_LEFT, RemoteKey.DPAD_RIGHT,
+                RemoteKey.VOLUME_UP, RemoteKey.VOLUME_DOWN, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_DOWN,
+                RemoteKey.MEDIA_REWIND, RemoteKey.MEDIA_FAST_FORWARD)) return false
+        if (_status.value !is ConnectionStatus.Connected || remoteOut == null || remoteSocket?.isConnected != true) return false
+        val msg = RemoteMessage.newBuilder().apply {
+            remoteKeyInject = RemoteKeyInject.newBuilder().apply {
+                keyCode = key.protoKeyCode
+                direction = RemoteDirection.SHORT
+            }.build()
+        }.build()
+        return repeatChannel.trySend(msg).isSuccess
+    }
+
     override fun sendKey(key: RemoteKey, direction: KeyDirection) {
         // Deletes are ordered with queued text so "ab⌫" never removes the wrong character.
         if (key == RemoteKey.BACKSPACE && direction == KeyDirection.SHORT) {
@@ -841,6 +867,7 @@ class AndroidTvRemoteV2Client(
         sendJob = null
         try {
             sendChannel.close()
+            repeatChannel.close()
         } catch (_: Exception) {}
         closePairingSocket()
 
