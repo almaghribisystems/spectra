@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import com.almaghribisystems.spectra.data.FireTvClient
 import com.almaghribisystems.spectra.data.RokuClient
 import com.almaghribisystems.spectra.data.RokuDiscovery
@@ -391,6 +393,11 @@ private fun SpectraApp(lifecycle: Lifecycle) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 560.dp).fillMaxSize().padding(horizontal = 16.dp)) {
                 Box(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 22.dp), contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(R.drawable.spectra_brand_icon),
+                        contentDescription = null,
+                        modifier = Modifier.align(Alignment.CenterStart).size(36.dp)
+                    )
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("SPECTRA", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.6.sp)
                         Text("CONTROL BEYOND LIMITS", fontSize = 9.sp, letterSpacing = 2.0.sp, color = MaterialTheme.colorScheme.secondary)
