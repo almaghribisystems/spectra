@@ -50,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -142,6 +143,21 @@ private fun SpectraApp(lifecycle: Lifecycle, onExit: () -> Unit, onPhoneVolumeRo
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("spectra_local", android.content.Context.MODE_PRIVATE) }
     var page by remember { mutableStateOf(Page.Remote) }
+    var tourStep by rememberSaveable { mutableIntStateOf(if (preferences.getBoolean(ONBOARDING_PREF, false)) -1 else 0) }
+    var initialTourPending by rememberSaveable { mutableStateOf(!preferences.getBoolean(ONBOARDING_PREF, false)) }
+    var tourReturnPage by rememberSaveable { mutableStateOf(Page.Remote.name) }
+    var showTourSkipped by rememberSaveable { mutableStateOf(false) }
+    val tourActive = tourStep in SpectraTourStep.entries.indices
+    fun finishTour(skipped: Boolean) {
+        preferences.edit().putBoolean(ONBOARDING_PREF, true).apply()
+        tourStep = -1
+        initialTourPending = false
+        page = Page.valueOf(tourReturnPage)
+        showTourSkipped = skipped
+    }
+    LaunchedEffect(tourStep) {
+        SpectraTourStep.entries.getOrNull(tourStep)?.let { page = Page.valueOf(it.pageName) }
+    }
     var light by remember { mutableStateOf(preferences.getBoolean("light_theme", false)) }
     var phoneKeysTv by remember { mutableStateOf(preferences.getBoolean(PREF_PHONE_KEYS_TV, true)) }
     val restoredDevices = remember(preferences) { loadPairedDevices(preferences) }
@@ -230,7 +246,10 @@ private fun SpectraApp(lifecycle: Lifecycle, onExit: () -> Unit, onPhoneVolumeRo
 
     // The selected address is the session identity, distinct from the verified
     // pairing saved on disk. Opening, retrying, or disconnecting cancels the old loop.
-    LaunchedEffect(selected?.host, selected?.brand, attempt) {
+    LaunchedEffect(selected?.host, selected?.brand, attempt, initialTourPending) {
+        // Avoid initiating a connection or pairing during a first-use guide.
+        // Replaying the guide never changes the existing connection lifecycle.
+        if (initialTourPending) return@LaunchedEffect
         val device = selected
         val generation = attempt
         sessionLock.withLock { closeTransports() }
@@ -360,7 +379,7 @@ private fun SpectraApp(lifecycle: Lifecycle, onExit: () -> Unit, onPhoneVolumeRo
 
     fun sendKey(key: String, repeating: Boolean) {
         val target = selected ?: return
-        if (page != Page.Remote || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+        if (tourActive || page != Page.Remote || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
             showGooglePin || forgetTarget != null || !connected || connecting || queuedCommands >= 8) return
         // Repeats never queue behind a slow transport or reconnect. A single already
         // dispatched command may finish, but release cannot leave a repeat backlog.
@@ -436,7 +455,7 @@ private fun SpectraApp(lifecycle: Lifecycle, onExit: () -> Unit, onPhoneVolumeRo
                                 val label = if (item == Page.ScreenShare) "Cast" else item.name
                                 NavigationBarItem(
                                     selected = page == item,
-                                    onClick = { page = item },
+                                    onClick = { if (!tourActive) page = item },
                                     icon = { Icon(when (item) {
                                         Page.Remote -> Icons.Rounded.Gamepad
                                         Page.Devices -> Icons.Rounded.Tv
@@ -503,6 +522,11 @@ private fun SpectraApp(lifecycle: Lifecycle, onExit: () -> Unit, onPhoneVolumeRo
                         onConnect = ::openDevice, onForget = { forgetTarget = it }, status = status)
                     Page.ScreenShare -> ScreenSharePage()
                     Page.Settings -> SettingsPage(light, phoneKeysTv,
+                        onReplayTour = {
+                            tourReturnPage = page.name
+                            showTourSkipped = false
+                            tourStep = 0
+                        },
                         onLight = { value ->
                             light = value
                             preferences.edit().putBoolean("light_theme", value).apply()
@@ -521,7 +545,7 @@ private fun SpectraApp(lifecycle: Lifecycle, onExit: () -> Unit, onPhoneVolumeRo
                         confirmButton = { TextButton(onClick = { forgetDevice(target); forgetTarget = null }) { Text("Forget") } },
                         dismissButton = { TextButton(onClick = { forgetTarget = null }) { Text("Cancel") } })
                 }
-                if (showGooglePin) {
+                if (showGooglePin && !tourActive && !showTourSkipped) {
                     AlertDialog(
                         onDismissRequest = { disconnectSelected() },
                         title = { Text("Pair with Google TV") },
@@ -546,6 +570,25 @@ private fun SpectraApp(lifecycle: Lifecycle, onExit: () -> Unit, onPhoneVolumeRo
                 }
             }
             }
+        }
+        if (tourActive) {
+            SpectraOnboardingDialog(
+                stepIndex = tourStep,
+                onNext = {
+                    val next = SpectraTourStep.nextIndex(tourStep)
+                    if (next == null) finishTour(false) else tourStep = next
+                },
+                onBack = { tourStep = SpectraTourStep.previousIndex(tourStep) },
+                onSkip = { finishTour(true) }
+            )
+        }
+        if (showTourSkipped) {
+            AlertDialog(
+                onDismissRequest = { showTourSkipped = false },
+                title = { Text("Guide skipped") },
+                text = { Text("You can revisit the complete guide whenever you like in Settings → Guided tour.") },
+                confirmButton = { TextButton(onClick = { showTourSkipped = false }) { Text("Understood") } }
+            )
         }
     }
 }
@@ -1090,7 +1133,7 @@ private fun ScreenSharePage() {
 }
 
 @Composable
-private fun SettingsPage(light: Boolean, phoneKeysTv: Boolean, onLight: (Boolean) -> Unit, onPhoneKeysTv: (Boolean) -> Unit) {
+private fun SettingsPage(light: Boolean, phoneKeysTv: Boolean, onReplayTour: () -> Unit, onLight: (Boolean) -> Unit, onPhoneKeysTv: (Boolean) -> Unit) {
     val uriHandler = LocalUriHandler.current
     val base = "https://site.almaghribisystems.workers.dev/spectra"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -1102,6 +1145,11 @@ private fun SettingsPage(light: Boolean, phoneKeysTv: Boolean, onLight: (Boolean
         ListItem(headlineContent = { Text("Phone volume buttons control TV") },
             supportingContent = { Text("Turn off to prefer phone media volume while SPECTRA is open. Android may still control an active system Cast or Smart View session. The on-screen TV volume controls always remain available.") },
             trailingContent = { Switch(checked = phoneKeysTv, onCheckedChange = onPhoneKeysTv) })
+        HorizontalDivider()
+        ListItem(headlineContent = { Text("Guided tour") },
+            supportingContent = { Text("Learn how to find your TV, use the remote, cast your screen and change settings.") },
+            leadingContent = { Icon(Icons.Rounded.HelpOutline, contentDescription = null) },
+            trailingContent = { TextButton(onClick = onReplayTour) { Text("Start") } })
         HorizontalDivider()
         ListItem(headlineContent = { Text("About SPECTRA") }, supportingContent = { Text("Control beyond limits.\nAlMaghribi Systems · Version ${BuildConfig.VERSION_NAME}") })
         HorizontalDivider()
